@@ -1,4 +1,5 @@
 import { ungzip } from 'pako';
+import { LEGACY_TIMEZONES } from './legacy_timezones';
 import { clearPayload, getPayload } from './state';
 
 // ============================================================================
@@ -1296,6 +1297,40 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
         !(options.country_code && airport.country_code !== options.country_code);
     const matchedCityCodes = new Set<string>(cityAliases(q));
 
+    // Multi-word typos ("john f kenedy"): every query word must match some name word,
+    // either as a prefix (0 edits) or within the word's own typo budget, and the summed
+    // edits must stay within the whole query's budget.
+    const tokenDistances = new Map<string, number>();
+    const tokenDistance = (token: string, target: string): number => {
+        const cacheKey = `${token} ${target}`;
+        let d = tokenDistances.get(cacheKey);
+        if (d === undefined) {
+            if (target.startsWith(token)) {
+                d = 0;
+            } else {
+                const budget = token.length >= 8 ? 2 : token.length >= 4 ? 1 : 0;
+                d = boundedEditDistance(token, target, budget);
+                if (d > budget) d = maxEdits + 1;
+            }
+            tokenDistances.set(cacheKey, d);
+        }
+        return d;
+    };
+    const multiTokenDistance = (nameTokens: string[]): number => {
+        let total = 0;
+        for (const token of qTokens) {
+            let best = maxEdits + 1;
+            for (const n of nameTokens) {
+                const d = tokenDistance(token, n);
+                if (d < best) best = d;
+                if (best === 0) break;
+            }
+            total += best;
+            if (total > maxEdits) return maxEdits + 1;
+        }
+        return total;
+    };
+
     for (let i = 0; i < data.length; i++) {
         const airport = data[i];
         if (!passes(airport)) continue;
@@ -1328,11 +1363,15 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
         } else if (allowFuzzy && maxEdits > 0) {
             let best = maxEdits + 1;
             if (key.city) best = boundedEditDistance(q, key.city, maxEdits);
-            if (best > maxEdits && qTokens.length === 1) {
-                for (const token of key.nameTokens) {
-                    const d = boundedEditDistance(q, token, maxEdits);
-                    if (d < best) best = d;
-                    if (best === 1) break;
+            if (best > maxEdits) {
+                if (qTokens.length === 1) {
+                    for (const token of key.nameTokens) {
+                        const d = boundedEditDistance(q, token, maxEdits);
+                        if (d < best) best = d;
+                        if (best === 1) break;
+                    }
+                } else {
+                    best = Math.min(best, multiTokenDistance(key.nameTokens));
                 }
             }
             if (best <= maxEdits) {
@@ -1561,12 +1600,13 @@ function formatOffset(minutes: number): string {
 }
 
 /**
- * Resolves an airport's time zone, or null if the airport is unknown.
+ * Resolves an airport's time zone (current IANA name), or null if the airport is unknown.
  * @private
  */
 function _getTimeZone(code: string): string | null {
     const airport = _getAirportByCodeDirect(code);
-    return airport && airport.time ? airport.time : null;
+    if (!airport || !airport.time) return null;
+    return Object.prototype.hasOwnProperty.call(LEGACY_TIMEZONES, airport.time) ? LEGACY_TIMEZONES[airport.time] : airport.time;
 }
 
 /**

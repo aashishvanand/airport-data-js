@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+
+### 🐛 Fixes
+
+- **Fuzzy search matches typos in multi-word names.** Only single-word queries were compared with the words of airport names, so `search('John F Kenedy')` and `search('Charles de Gaule')` returned nothing. Now every query word must match some word of the name, as a prefix or within its own typo budget (1 edit from 4 letters, 2 from 8), and the edits must add up to no more than the whole query's budget.
+- **Retired time zone names** — 131 airports used IANA names that have been replaced: `America/Yellowknife` (61) → `America/Edmonton`, `America/Godthab` (56) → `America/Nuuk`, `America/Thunder_Bay` (5) → `America/Toronto`, `America/Pangnirtung` (5) → `America/Iqaluit`, `Europe/Kiev` (3) → `Europe/Kyiv`, `America/Rainy_River` (1) → `America/Winnipeg`. Offsets are unchanged. The time helpers also map retired names before calling `Intl.DateTimeFormat`, since runtimes built with small ICU data may reject them.
+
+### 🔧 Tooling
+
+- `npm run check:duplicates` fails on retired time zone names.
+
 ## [4.1.1] - 2026-11-25
 
 ### 🆕 New Features

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { Airport } from '../src/index';
+import { LEGACY_TIMEZONES } from '../src/legacy_timezones';
 
 console.log('🔍 Validating airport dataset...\n');
 
@@ -142,6 +143,8 @@ airportsData.forEach(airport => {
 
     if (!isValidTimeZone(airport.time)) {
         badTimezone.push({ code: label, reason: `time=${JSON.stringify(airport.time)}` });
+    } else if (Object.prototype.hasOwnProperty.call(LEGACY_TIMEZONES, airport.time)) {
+        badTimezone.push({ code: label, reason: `time="${airport.time}" is retired, use "${LEGACY_TIMEZONES[airport.time]}"` });
     }
     if (typeof airport.city !== 'string' || typeof airport.city_code !== 'string' || (airport.city_code !== '' && !/^[A-Z]{3}$/.test(airport.city_code))) {
         badCity.push({ code: label, reason: `city=${JSON.stringify(airport.city)} city_code=${JSON.stringify(airport.city_code)}` });

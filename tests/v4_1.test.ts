@@ -192,6 +192,20 @@ describe('search', () => {
         expect(await lib.search('frankfrut', { fuzzy: false })).toEqual([]);
     });
 
+    test('typo-tolerant across multi-word names', async () => {
+        const jfk: AirportSearchResult[] = await lib.search('John F Kenedy');
+        expect(jfk[0].iata).toBe('JFK');
+        expect(jfk[0].matchType).toBe('fuzzy');
+        expect(jfk[0].score).toBe(929.57);
+        expect((await lib.search('Charles de Gaule'))[0].iata).toBe('CDG');
+        expect((await lib.search('heathrow airprt'))[0].iata).toBe('LHR');
+        // Two typos in a 19-letter query: each word within its budget, total within 2.
+        expect((await lib.search('Kenedy Internatonal'))[0].score).toBe(729.57);
+        // Every word must match: an unrelated word rules the airport out.
+        expect((await lib.search('Kenedy zzzzzz')).map((a: Airport) => a.iata)).not.toContain('JFK');
+        expect(await lib.search('John F Kenedy', { fuzzy: false })).toEqual([]);
+    });
+
     test('former and alternative city names', async () => {
         expect((await lib.search('bangalore'))[0].iata).toBe('BLR');
         expect((await lib.search('bombay'))[0].iata).toBe('BOM');
@@ -437,6 +451,16 @@ describe('Input validation and edge cases', () => {
         const byName: Airport[] = await lib.searchByName('Tromsø');
         expect(byName.some(a => a.iata === 'TOS')).toBe(true);
         expect((await lib.search('Tromsø'))[0].iata).toBe('TOS');
+    });
+
+    test('no retired IANA time zone names in the data', async () => {
+        const all: Airport[] = await lib.findAirports({});
+        const retired = ['America/Godthab', 'America/Yellowknife', 'America/Thunder_Bay',
+            'America/Pangnirtung', 'America/Rainy_River', 'Europe/Kiev'];
+        expect(all.filter(a => retired.includes(a.time)).map(a => a.iata || a.icao)).toEqual([]);
+        expect((await lib.getLocalTime('GOH', '2026-07-01T12:00:00Z')).iso).toBe('2026-07-01T11:00:00-01:00');
+        expect((await lib.getLocalTime('KBP', '2026-07-01T12:00:00Z')).timeZone).toBe('Europe/Kyiv');
+        expect((await lib.getLocalTime('YZF', '2026-01-15T12:00:00Z')).utcOffset).toBe(-7);
     });
 
     test('Morocco is marked as DST during the Ramadan shift', async () => {
