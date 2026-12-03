@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { Airport } from '../types';
 import { useColorMode } from '../app/providers';
+import { primaryCode } from '../utils/airportData';
 
 // Colors fed to react-globe.gl/Three.js must be literal CSS color strings — Three.js's
 // color parser can't resolve MUI's CSS-variable references (e.g. var(--mui-palette-...)),
@@ -33,7 +34,7 @@ export default function Globe3D({ airports, route: _route }: Globe3DProps) {
         lat: Number(a.latitude),
         lng: Number(a.longitude),
         name: a.airport,
-        code: a.iata || a.icao,
+        code: primaryCode(a),
         color: isDark ? '#60a5fa' : '#2563eb',
         radius: 0.5
     })), [airports, isDark]);

@@ -6,8 +6,8 @@ import {
     Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip
 } from '@mui/material';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
-import { getLargestAirportsByContinent } from 'airport-data-js';
 import { Airport } from '../types';
+import { airportKey, formatFeet, loadAirportData } from '../utils/airportData';
 
 export default function LargestAirportsView() {
     const [continent, setContinent] = useState('NA');
@@ -32,8 +32,8 @@ export default function LargestAirportsView() {
         const fetchAirports = async () => {
             setLoading(true);
             try {
-                // @ts-ignore - Assuming implementation matches signature
-                const result = await getLargestAirportsByContinent(continent, limit, sortBy);
+                const lib = await loadAirportData();
+                const result = await lib.getLargestAirportsByContinent(continent, limit, sortBy);
                 if (!cancelled) {
                     cache.current.set(cacheKey, result);
                     setAirports(result);
@@ -94,14 +94,14 @@ export default function LargestAirportsView() {
                 </Grid>
             </Paper>
 
-            <TableContainer component={Paper} sx={{ borderRadius: 3, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+            <TableContainer component={Paper} sx={{ borderRadius: 3, overflowX: 'auto', border: '1px solid', borderColor: 'divider' }}>
                 <Table>
-                    <TableHead sx={{ bgcolor: 'action.hover' }}>
+                    <TableHead sx={{ bgcolor: 'action.hover', '& th': { fontWeight: 700 } }}>
                         <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold' }}>Rank</TableCell>
+                            <TableCell>Rank</TableCell>
                             <TableCell>Airport</TableCell>
                             <TableCell>Code</TableCell>
-                            <TableCell>Location</TableCell>
+                            <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>Location</TableCell>
                             <TableCell align="right">{sortBy === 'runway' ? 'Runway Length' : 'Elevation'}</TableCell>
                         </TableRow>
                     </TableHead>
@@ -110,8 +110,12 @@ export default function LargestAirportsView() {
                             <TableRow>
                                 <TableCell colSpan={5} align="center" sx={{ py: 4 }}>Loading...</TableCell>
                             </TableRow>
+                        ) : airports.length === 0 ? (
+                            <TableRow>
+                                <TableCell colSpan={5} align="center" sx={{ py: 4 }}>No airports found.</TableCell>
+                            </TableRow>
                         ) : airports.map((airport, index) => (
-                            <TableRow key={airport.icao || index} hover>
+                            <TableRow key={airportKey(airport)} hover>
                                 <TableCell>
                                     <Chip
                                         label={`#${index + 1}`}
@@ -121,18 +125,19 @@ export default function LargestAirportsView() {
                                     />
                                 </TableCell>
                                 <TableCell>
-                                    <Typography variant="body2" fontWeight={600}>{airport.airport}</Typography>
+                                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{airport.airport}</Typography>
                                 </TableCell>
                                 <TableCell>
                                     <Box sx={{ display: 'flex', gap: 0.5 }}>
-                                        <Chip label={airport.iata} size="small" variant="outlined" sx={{ fontSize: '0.7rem' }} />
-                                        <Chip label={airport.icao} size="small" variant="outlined" sx={{ fontSize: '0.7rem' }} />
+                                        {[airport.iata, airport.icao].filter(Boolean).map(code => (
+                                            <Chip key={code} label={code} size="small" variant="outlined" sx={{ fontSize: '0.7rem' }} />
+                                        ))}
                                     </Box>
                                 </TableCell>
-                                <TableCell>{[airport.city, airport.country_code].filter(Boolean).join(', ')}</TableCell>
+                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>{[airport.city, airport.country_code].filter(Boolean).join(', ')}</TableCell>
                                 <TableCell align="right">
-                                    <Typography fontWeight={600} color="primary">
-                                        {sortBy === 'runway' ? `${airport.runway_length} ft` : `${airport.elevation_ft} ft`}
+                                    <Typography color="primary" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                        {formatFeet(sortBy === 'runway' ? airport.runway_length : airport.elevation_ft)}
                                     </Typography>
                                 </TableCell>
                             </TableRow>

@@ -10,15 +10,19 @@ import StraightIcon from '@mui/icons-material/Straight';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CancelIcon from '@mui/icons-material/Cancel';
 
-import { Airport } from '../types';
+import { Airport, AirportLinks } from '../types';
+import { formatFeet, hasScheduledService } from '../utils/airportData';
 import ExternalLinks from './ExternalLinks';
 
 interface AirportCardProps {
     airport: Airport;
-    extraLinks?: Record<string, string>;
+    extraLinks?: AirportLinks;
+    /** Shown as a chip when set (e.g. distance from a Nearby search point). */
+    distanceKm?: number;
 }
 
-export default React.memo(function AirportCard({ airport, extraLinks }: AirportCardProps) {
+export default React.memo(function AirportCard({ airport, extraLinks, distanceKm }: AirportCardProps) {
+    const scheduled = hasScheduledService(airport);
     return (
         <Card sx={(theme) => ({
             height: '100%',
@@ -66,6 +70,14 @@ export default React.memo(function AirportCard({ airport, extraLinks }: AirportC
                 </Box>
 
                 <Box sx={{ display: 'flex', gap: 1, mb: 3, flexWrap: 'wrap' }}>
+                    {distanceKm != null && (
+                        <Chip
+                            label={`${distanceKm < 10 ? distanceKm.toFixed(1) : Math.round(distanceKm)} km away`}
+                            size="small"
+                            color="secondary"
+                            sx={{ borderRadius: '8px', fontWeight: 600 }}
+                        />
+                    )}
                     <Chip
                         icon={<PublicIcon sx={{ fontSize: '1rem !important' }} />}
                         label={airport.continent}
@@ -73,17 +85,17 @@ export default React.memo(function AirportCard({ airport, extraLinks }: AirportC
                         sx={{ bgcolor: 'action.hover', borderRadius: '8px' }}
                     />
                     <Chip
-                        label={airport.type?.replace('_', ' ') || 'Unknown'}
+                        label={airport.type?.replace(/_/g, ' ') || 'Unknown'}
                         size="small"
                         sx={{ bgcolor: 'action.hover', borderRadius: '8px', textTransform: 'capitalize' }}
                     />
-                    <Tooltip title={airport.scheduled_service ? "Scheduled Service Available" : "No Scheduled Service"}>
+                    <Tooltip title={scheduled ? "Has scheduled passenger service" : "No scheduled passenger service"}>
                         <Chip
-                            icon={airport.scheduled_service ? <CheckCircleIcon sx={{ fontSize: '1rem !important' }} /> : <CancelIcon sx={{ fontSize: '1rem !important' }} />}
-                            label={airport.scheduled_service ? 'Active' : 'Inactive'}
+                            icon={scheduled ? <CheckCircleIcon sx={{ fontSize: '1rem !important' }} /> : <CancelIcon sx={{ fontSize: '1rem !important' }} />}
+                            label={scheduled ? 'Scheduled service' : 'No scheduled service'}
                             size="small"
-                            color={airport.scheduled_service ? 'success' : 'default'}
-                            variant={airport.scheduled_service ? 'filled' : 'outlined'}
+                            color={scheduled ? 'success' : 'default'}
+                            variant={scheduled ? 'filled' : 'outlined'}
                             sx={{ borderRadius: '8px' }}
                         />
                     </Tooltip>
@@ -94,7 +106,7 @@ export default React.memo(function AirportCard({ airport, extraLinks }: AirportC
                         <Typography variant="caption" color="text.secondary" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                             <AccessTimeIcon sx={{ fontSize: '0.9rem' }} /> Timezone
                         </Typography>
-                        <Typography variant="body2" fontWeight={500}>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>
                             {airport.time || 'N/A'}
                         </Typography>
                     </Box>
@@ -103,8 +115,8 @@ export default React.memo(function AirportCard({ airport, extraLinks }: AirportC
                         <Typography variant="caption" color="text.secondary" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                             <StraightIcon sx={{ fontSize: '0.9rem', transform: 'rotate(90deg)' }} /> Runway
                         </Typography>
-                        <Typography variant="body2" fontWeight={500}>
-                            {airport.runway_length ? `${airport.runway_length} ft` : 'N/A'}
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                            {formatFeet(airport.runway_length)}
                         </Typography>
                     </Box>
 
@@ -112,15 +124,15 @@ export default React.memo(function AirportCard({ airport, extraLinks }: AirportC
                         <Typography variant="caption" color="text.secondary" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                             <TerrainIcon sx={{ fontSize: '0.9rem' }} /> Elevation
                         </Typography>
-                        <Typography variant="body2" fontWeight={500}>
-                            {airport.elevation_ft ? `${airport.elevation_ft} ft` : 'N/A'}
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                            {formatFeet(airport.elevation_ft)}
                         </Typography>
                     </Box>
                     <Box>
                         <Typography variant="caption" color="text.secondary" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                             <LocationOnIcon sx={{ fontSize: '0.9rem' }} /> Coordinates
                         </Typography>
-                        <Typography variant="body2" fontWeight={500} sx={{ fontFamily: 'monospace' }}>
+                        <Typography variant="body2" sx={{ fontWeight: 500, fontFamily: 'monospace' }}>
                             {Number(airport.latitude).toFixed(2)}, {Number(airport.longitude).toFixed(2)}
                         </Typography>
                     </Box>

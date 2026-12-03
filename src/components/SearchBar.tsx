@@ -15,7 +15,7 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import FlightTakeoffIcon from '@mui/icons-material/FlightTakeoff';
 import { SearchType, Airport } from '../types';
-import { getAutocompleteSuggestions } from 'airport-data-js';
+import { loadAirportData, airportKey, primaryCode } from '../utils/airportData';
 
 interface SearchBarProps {
     onSearch: (type: SearchType, query: string) => void;
@@ -37,7 +37,7 @@ export default React.memo(function SearchBar({ onSearch, loading, isValid, initi
         const fetchSuggestions = async () => {
             if (query.length >= 2 && searchType === 'name') {
                 try {
-                    const autocompleteSuggestions = await getAutocompleteSuggestions(query);
+                    const autocompleteSuggestions = await (await loadAirportData()).getAutocompleteSuggestions(query);
                     if (active) setSuggestions(autocompleteSuggestions || []);
                 } catch (err) {
                     if (process.env.NODE_ENV === 'development') console.error('Failed to fetch suggestions:', err);
@@ -69,6 +69,7 @@ export default React.memo(function SearchBar({ onSearch, loading, isValid, initi
         switch (type) {
             case 'country': return "ISO 2-letter code (e.g. US, SG)";
             case 'continent': return "ISO 2-letter code (e.g. AS, EU)";
+            case 'name': return "Airport or city name (e.g. Heathrow, New York)";
             case 'timezone': return "Format: Area/Location (e.g. Asia/Singapore)";
             case 'type': return "e.g. large_airport, medium_airport";
             default: return "";
@@ -108,7 +109,7 @@ export default React.memo(function SearchBar({ onSearch, loading, isValid, initi
                 <FlightTakeoffIcon sx={{ fontSize: 200 }} />
             </Box>
 
-            <Typography variant="h5" gutterBottom fontWeight={700} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Typography variant="h5" component="h2" gutterBottom sx={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 1 }}>
                 <SearchIcon color="primary" />
                 Find Your Airport
             </Typography>
@@ -134,23 +135,25 @@ export default React.memo(function SearchBar({ onSearch, loading, isValid, initi
                         options={suggestions}
                         onChange={(event, newValue) => {
                             if (newValue && typeof newValue !== 'string') {
-                                // Prefer IATA, fallback to ICAO
-                                const code = newValue.iata || newValue.icao || '';
+                                // Picking a suggestion runs the search for that exact airport.
+                                const code = primaryCode(newValue);
                                 if (code) {
-                                    setSearchType(newValue.iata ? 'iata' : 'icao');
+                                    const type: SearchType = newValue.iata ? 'iata' : 'icao';
+                                    setSearchType(type);
                                     setQuery(code);
+                                    onSearch(type, code);
                                 }
                             }
                         }}
+                        filterOptions={(options) => options /* already ranked by the library */}
                         getOptionLabel={(option) =>
-                            typeof option === 'string' ? option : `${option.iata} - ${option.airport}`
+                            typeof option === 'string' ? option : [primaryCode(option), option.airport].filter(Boolean).join(' - ')
                         }
-                        renderOption={(props, option) => (
-                            // @ts-ignore - Key is handled by Autocomplete
-                            <li {...props} key={option.id || `${option.iata}-${option.icao}`}>
+                        renderOption={({ key: _key, ...props }, option) => (
+                            <li {...props} key={airportKey(option)}>
                                 <Box>
-                                    <Typography variant="body1" fontWeight={600}>
-                                        {option.iata} - {option.airport}
+                                    <Typography variant="body1" sx={{ fontWeight: 600 }}>
+                                        {[primaryCode(option), option.airport].filter(Boolean).join(' - ')}
                                     </Typography>
                                     <Typography variant="caption" color="text.secondary">
                                         {[option.city, option.country_code].filter(Boolean).join(', ')}
@@ -171,8 +174,9 @@ export default React.memo(function SearchBar({ onSearch, loading, isValid, initi
                                 error={query.length > 0 && !isValid(searchType, query)}
                                 helperText={query.length > 0 && !isValid(searchType, query) ? `Invalid format` : getHelperText(searchType)}
                                 slotProps={{
+                                    ...params.slotProps,
                                     input: {
-                                        ...params.InputProps,
+                                        ...params.slotProps.input,
                                         startAdornment: (
                                             <InputAdornment position="start">
                                                 <SearchIcon color="action" />

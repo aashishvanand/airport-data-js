@@ -1,24 +1,5 @@
-
-export interface Airport {
-    iata: string;
-    icao: string;
-    airport: string;
-    latitude: string | number;
-    longitude: string | number;
-    country_code: string;
-    continent: string;
-    type: string;
-    time?: string;
-    runway_length?: string;
-    elevation?: string;
-    elevation_ft?: string;
-    scheduled_service?: boolean;
-    website?: string;
-    wikipedia?: string;
-    flightradar24_url?: string;
-    radarbox_url?: string;
-    flightaware_url?: string;
-    city?: string;
-}
+// Use the library's own record type so the UI can't drift from the real data shape
+// (numbers for coordinates/elevation/runway, "TRUE"/"FALSE" strings for scheduled_service).
+export type { Airport, AirportWithDistance, AirportLinks } from 'airport-data-js';
 
 export type SearchType = 'iata' | 'icao' | 'name' | 'country' | 'continent' | 'type' | 'timezone';

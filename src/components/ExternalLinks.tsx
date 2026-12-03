@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Box, Chip, Typography } from '@mui/material';
-import { Airport } from '../types';
+import { Airport, AirportLinks } from '../types';
 import LanguageIcon from '@mui/icons-material/Language';
 import MenuBookIcon from '@mui/icons-material/MenuBook';
 import RadarIcon from '@mui/icons-material/Radar';
@@ -10,7 +10,7 @@ import FlightIcon from '@mui/icons-material/Flight';
 
 interface ExternalLinksProps {
     airport: Airport;
-    extraLinks?: Record<string, string>;
+    extraLinks?: AirportLinks;
 }
 
 // Hoisted to module scope — stable reference, never recreated
@@ -24,13 +24,16 @@ const linkTypes = [
 
 // Data-sourced URLs must be validated before use as an href — a javascript:/data: value
 // from the dataset would otherwise execute in the viewer's context on click.
-const isSafeUrl = (url: string) => /^https?:\/\//i.test(url);
+const isSafeUrl = (url: unknown): url is string => typeof url === 'string' && /^https?:\/\//i.test(url);
+
+// Prefer the record's own field; fall back to getAirportLinks() output, whose keys drop "_url".
+function resolveUrl(airport: Airport, extraLinks: AirportLinks, key: string): string | null {
+    const raw = airport[key as keyof Airport] || extraLinks[key.replace('_url', '') as keyof AirportLinks];
+    return isSafeUrl(raw) ? raw : null;
+}
 
 export default React.memo(function ExternalLinks({ airport, extraLinks = {} }: ExternalLinksProps) {
-    const hasLinks = linkTypes.some(({ key }) => {
-        const url = airport[key as keyof Airport] || extraLinks[key.replace('_url', '')];
-        return url && isSafeUrl(url as string);
-    });
+    const hasLinks = linkTypes.some(({ key }) => resolveUrl(airport, extraLinks, key));
 
     if (!hasLinks) return null;
 
@@ -41,15 +44,14 @@ export default React.memo(function ExternalLinks({ airport, extraLinks = {} }: E
             </Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
                 {linkTypes.map(({ key, label, icon }) => {
-                    const rawUrl = airport[key as keyof Airport] || extraLinks[key.replace('_url', '')];
-                    const url = rawUrl && isSafeUrl(rawUrl as string) ? rawUrl : null;
+                    const url = resolveUrl(airport, extraLinks, key);
                     return url ? (
                         <Chip
                             key={key}
                             label={label}
                             icon={icon}
                             component="a"
-                            href={url as string}
+                            href={url}
                             target="_blank"
                             rel="noopener noreferrer"
                             clickable

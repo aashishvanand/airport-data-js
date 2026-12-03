@@ -29,19 +29,9 @@ import RouteIcon from '@mui/icons-material/Route';
 import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
 import dynamic from 'next/dynamic';
 
-import {
-  getAirportByIata,
-  getAirportByIcao,
-  searchByName,
-  getAirportByCountryCode,
-  getAirportByContinent,
-  getAirportsByType,
-  getAirportsByTimezone,
-  getAirportLinks
-} from 'airport-data-js';
-
 import { useColorMode } from './providers';
-import { Airport, SearchType } from '../types';
+import { Airport, AirportLinks, SearchType } from '../types';
+import { loadAirportData, airportKey, primaryCode } from '../utils/airportData';
 
 // Eagerly loaded components (needed on first tab)
 import SearchBar from '../components/SearchBar';
@@ -77,20 +67,25 @@ const LibrariesView = dynamic(() => import('../components/LibrariesView'), {
   loading: () => <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
 });
 
-// Module-level constant — stable references, never recreated
-const searchFunctions: Record<string, (query: string) => Promise<Airport[]>> = {
-  iata: getAirportByIata,
-  icao: getAirportByIcao,
-  name: searchByName,
-  country: getAirportByCountryCode,
-  continent: getAirportByContinent,
-  type: getAirportsByType,
-  timezone: getAirportsByTimezone
-};
+// The dataset is loaded on first use (see lib/airportData), not in the initial bundle.
+async function runSearch(type: SearchType, query: string): Promise<Airport[]> {
+  const lib = await loadAirportData();
+  switch (type) {
+    case 'iata': return lib.getAirportByIata(query);
+    case 'icao': return lib.getAirportByIcao(query);
+    // Ranked, city-aware and typo-tolerant: "New York" finds JFK, EWR and LGA.
+    case 'name': return lib.search(query, { limit: 50 });
+    case 'country': return lib.getAirportByCountryCode(query);
+    case 'continent': return lib.getAirportByContinent(query);
+    case 'type': return lib.getAirportsByType(query);
+    case 'timezone': return lib.getAirportsByTimezone(query);
+  }
+}
 
 const validationPatterns: Record<string, RegExp> = {
   iata: /^[A-Z]{3}$/,
-  icao: /^[A-Z]{4}$/,
+  // ~4,000 ICAO-style idents in the dataset contain digits (K1F0, 89NY).
+  icao: /^[A-Z0-9]{4}$/,
   name: /^.{2,}$/,
   country: /^[A-Z]{2}$/,
   continent: /^[A-Z]{2}$/,
@@ -103,14 +98,14 @@ export default function HomeClient() {
   const [results, setResults] = useState<Airport[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [links, setLinks] = useState<Record<string, string>>({});
+  const [links, setLinks] = useState<AirportLinks>({});
 
   const theme = useTheme();
   const colorMode = useColorMode();
 
   // Caches to avoid redundant network requests
   const searchCache = useRef(new Map<string, Airport[]>());
-  const linksCache = useRef(new Map<string, Record<string, string>>());
+  const linksCache = useRef(new Map<string, AirportLinks>());
 
   const handleSearch = useCallback(async (type: SearchType, query: string) => {
     setLoading(true);
@@ -124,16 +119,10 @@ export default function HomeClient() {
       if (searchCache.current.has(cacheKey)) {
         validAirports = searchCache.current.get(cacheKey)!;
       } else {
-        const airportsResponse = await searchFunctions[type](query);
-        const airports = Array.isArray(airportsResponse) ? airportsResponse : [airportsResponse].filter(Boolean);
-
-        if (airports && airports.length > 0) {
-          validAirports = airports.filter(a => a.airport);
-          if (validAirports.length > 0) {
-            searchCache.current.set(cacheKey, validAirports);
-          }
-        } else {
-          validAirports = [];
+        const airports = await runSearch(type, query);
+        validAirports = airports.filter(a => a.airport);
+        if (validAirports.length > 0) {
+          searchCache.current.set(cacheKey, validAirports);
         }
       }
 
@@ -141,13 +130,13 @@ export default function HomeClient() {
         setResults(validAirports);
 
         // Get external links for the first airport if single result
-        if (validAirports.length === 1 && (validAirports[0].iata || validAirports[0].icao)) {
-          const linkKey = validAirports[0].iata || validAirports[0].icao;
+        if (validAirports.length === 1 && primaryCode(validAirports[0])) {
+          const linkKey = primaryCode(validAirports[0]);
           if (linksCache.current.has(linkKey)) {
             setLinks(linksCache.current.get(linkKey)!);
           } else {
             try {
-              const airportLinks = await getAirportLinks(linkKey);
+              const airportLinks = await (await loadAirportData()).getAirportLinks(linkKey);
               const resolved = airportLinks || {};
               linksCache.current.set(linkKey, resolved);
               setLinks(resolved);
@@ -196,7 +185,17 @@ export default function HomeClient() {
   useEffect(() => {
     if (initialQuery && isValidInput(initialSearchType, initialQuery)) {
       handleSearch(initialSearchType, initialQuery);
+      return;
     }
+    // Start fetching the dataset as soon as the visitor engages, so the first search is
+    // instant without making every page view (and every crawler) download ~1 MB up front.
+    const events = ['pointerdown', 'keydown', 'focusin'] as const;
+    const prefetch = () => {
+      events.forEach(e => window.removeEventListener(e, prefetch));
+      loadAirportData().catch(() => { /* retried by the next real call */ });
+    };
+    events.forEach(e => window.addEventListener(e, prefetch, { once: true, passive: true }));
+    return () => events.forEach(e => window.removeEventListener(e, prefetch));
     // Intentionally run once on mount only — this seeds state from the URL a user
     // arrived with, not something that should re-trigger as they interact with the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -206,11 +205,11 @@ export default function HomeClient() {
   // everything from it instead of the full (potentially huge) results array.
   const displayedResults = useMemo(() => results.slice(0, 20), [results]);
 
-  const hasCoordinates = useMemo(() => displayedResults.some(a => a.latitude && a.longitude), [displayedResults]);
+  const hasCoordinates = useMemo(() => displayedResults.some(a => Number.isFinite(a.latitude) && Number.isFinite(a.longitude)), [displayedResults]);
 
   const mapCenter = useMemo<[number, number]>(() => {
-    if (displayedResults.length > 0 && displayedResults[0].latitude && displayedResults[0].longitude) {
-      return [Number(displayedResults[0].latitude), Number(displayedResults[0].longitude)];
+    if (displayedResults.length > 0 && Number.isFinite(displayedResults[0].latitude) && Number.isFinite(displayedResults[0].longitude)) {
+      return [displayedResults[0].latitude, displayedResults[0].longitude];
     }
     return [20, 0];
   }, [displayedResults]);
@@ -247,12 +246,12 @@ export default function HomeClient() {
                   )}
 
                   <Typography variant="h6" gutterBottom color="text.secondary">
-                    Found {results.length} results
+                    Found {results.length.toLocaleString('en-US')} {results.length === 1 ? 'result' : 'results'}
                   </Typography>
 
                   <Grid container spacing={3}>
                     {displayedResults.map((airport, index) => (
-                      <Grid size={{ xs: 12, md: 6, lg: 4 }} key={`${airport.iata}-${airport.icao}-${index}`}>
+                      <Grid size={{ xs: 12, md: 6, lg: 4 }} key={`${airportKey(airport)}-${index}`}>
                         <AirportCard
                           airport={airport}
                           extraLinks={results.length === 1 ? links : undefined}
@@ -261,7 +260,7 @@ export default function HomeClient() {
                     ))}
                   </Grid>
                   {results.length > 20 && (
-                    <Alert severity="info" sx={{ mt: 2 }}>Only showing first 20 results.</Alert>
+                    <Alert severity="info" sx={{ mt: 2 }}>Showing the first 20 of {results.length.toLocaleString('en-US')} results. Narrow the search to see others.</Alert>
                   )}
                 </Box>
               )}
@@ -294,10 +293,15 @@ export default function HomeClient() {
         <Container maxWidth="xl">
           <Toolbar disableGutters>
             <FlightIcon sx={{ mr: 2, color: 'primary.main', fontSize: 32 }} />
-            <Typography variant="h5" component="div" sx={{ flexGrow: 1, fontWeight: 800, background: `-webkit-linear-gradient(45deg, ${theme.palette.primary.main}, ${theme.palette.secondary.main})`, WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
+            <Typography variant="h5" component="h1" sx={{ flexGrow: 1, fontWeight: 800, background: `-webkit-linear-gradient(45deg, ${theme.palette.primary.main}, ${theme.palette.secondary.main})`, WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
               Airport Data
             </Typography>
-            <IconButton sx={{ ml: 1 }} onClick={colorMode.toggleColorMode} color="inherit">
+            <IconButton
+              sx={{ ml: 1 }}
+              onClick={colorMode.toggleColorMode}
+              color="inherit"
+              aria-label={colorMode.mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            >
               {colorMode.mode === 'dark' ? <Brightness7Icon /> : <Brightness4Icon />}
             </IconButton>
           </Toolbar>

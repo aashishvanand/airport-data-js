@@ -129,7 +129,7 @@ export default React.memo(function MapComponent({ center, zoom, markers, route }
                     )}
 
                     {markers.map((airport, index) => (
-                        airport.latitude && airport.longitude ? (
+                        Number.isFinite(airport.latitude) && Number.isFinite(airport.longitude) ? (
                             // @ts-ignore
                             <Marker
                                 key={`${airport.iata}-${airport.icao}-${index}`}

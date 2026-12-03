@@ -7,8 +7,8 @@ import FlightIcon from '@mui/icons-material/Flight';
 import PublicIcon from '@mui/icons-material/Public';
 import MapIcon from '@mui/icons-material/Map';
 import { ToggleButton, ToggleButtonGroup } from '@mui/material';
-import { getAirportByIata, getAirportByIcao } from 'airport-data-js';
 import { Airport } from '../types';
+import { getAirportByCode } from '../utils/airportData';
 import dynamic from 'next/dynamic';
 
 // Map must be dynamically imported with ssr:false because leaflet references
@@ -56,14 +56,7 @@ export default function MultiCityTripView() {
             // Fetch all airports in parallel instead of sequentially
             const fetchPromises = codes.map(async (code) => {
                 try {
-                    let airport: Airport | null = null;
-                    if (code.length === 3) {
-                        const res = await getAirportByIata(code);
-                        airport = Array.isArray(res) ? res[0] : res;
-                    } else if (code.length === 4) {
-                        const res = await getAirportByIcao(code);
-                        airport = Array.isArray(res) ? res[0] : res;
-                    }
+                    const airport = await getAirportByCode(code);
                     return { code, airport };
                 } catch (e) {
                     if (process.env.NODE_ENV === 'development') console.error(`Error fetching ${code}`, e);
@@ -77,7 +70,7 @@ export default function MultiCityTripView() {
             for (const result of results) {
                 if (result.status === 'fulfilled') {
                     const { code, airport } = result.value;
-                    if (airport && airport.latitude && airport.longitude) {
+                    if (airport && Number.isFinite(airport.latitude) && Number.isFinite(airport.longitude)) {
                         fetchedAirports.push(airport);
                     } else {
                         missingCodes.push(code);
@@ -104,7 +97,7 @@ export default function MultiCityTripView() {
 
     // Memoize expensive computations to avoid recalculation on every render
     const routeCoordinates = useMemo<[number, number][]>(
-        () => airports.map(a => [Number(a.latitude), Number(a.longitude)]),
+        () => airports.map(a => [a.latitude, a.longitude]),
         [airports]
     );
 
@@ -130,7 +123,7 @@ export default function MultiCityTripView() {
             </Typography>
 
             <Paper sx={{ p: 3, mb: 3, borderRadius: 3 }}>
-                <Grid container spacing={2} alignItems="top">
+                <Grid container spacing={2} sx={{ alignItems: 'flex-start' }}>
                     <Grid size={{ xs: 12, md: 8 }}>
                         <TextField
                             fullWidth
@@ -138,6 +131,7 @@ export default function MultiCityTripView() {
                             placeholder="Enter airport codes separated by hyphens (e.g. SIN-MAA-DEL-LHR)"
                             value={routeString}
                             onChange={(e) => setRouteString(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter' && routeString && !loading) handleVisualize(); }}
                             helperText="You can use IATA (3 letter) or ICAO (4 letter) codes mixed together."
                         />
                     </Grid>

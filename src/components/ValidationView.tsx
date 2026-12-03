@@ -5,7 +5,7 @@ import { Paper, Typography, Box, TextField, Grid, Chip } from '@mui/material';
 import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
-import { validateIataCode, validateIcaoCode } from 'airport-data-js';
+import { loadAirportData } from '../utils/airportData';
 
 export default function ValidationView() {
     const [iataInput, setIataInput] = useState('');
@@ -15,16 +15,13 @@ export default function ValidationView() {
 
     // Debounced IATA validation with stale-request guard
     React.useEffect(() => {
-        if (iataInput.length !== 3) {
-            setIataStatus(null);
-            return;
-        }
+        setIataStatus(null);
+        if (iataInput.length !== 3) return;
 
         let cancelled = false;
         const timeoutId = setTimeout(async () => {
             try {
-                // @ts-ignore
-                const result = await validateIataCode(iataInput.toUpperCase());
+                const result = await (await loadAirportData()).validateIataCode(iataInput);
                 if (!cancelled) setIataStatus(result);
             } catch {
                 if (!cancelled) setIataStatus(false);
@@ -39,16 +36,13 @@ export default function ValidationView() {
 
     // Debounced ICAO validation with stale-request guard
     React.useEffect(() => {
-        if (icaoInput.length !== 4) {
-            setIcaoStatus(null);
-            return;
-        }
+        setIcaoStatus(null);
+        if (icaoInput.length !== 4) return;
 
         let cancelled = false;
         const timeoutId = setTimeout(async () => {
             try {
-                // @ts-ignore
-                const result = await validateIcaoCode(icaoInput.toUpperCase());
+                const result = await (await loadAirportData()).validateIcaoCode(icaoInput);
                 if (!cancelled) setIcaoStatus(result);
             } catch {
                 if (!cancelled) setIcaoStatus(false);
@@ -67,7 +61,7 @@ export default function ValidationView() {
                 <VerifiedUserIcon color="primary" /> Validation Utilities
             </Typography>
 
-            <Typography paragraph color="text.secondary">
+            <Typography color="text.secondary" sx={{ mb: 2 }}>
                 Use these tools to verify if an airport code is valid according to the dataset.
             </Typography>
 
@@ -79,13 +73,13 @@ export default function ValidationView() {
                             fullWidth
                             label="Enter 3-Letter Code"
                             value={iataInput}
-                            onChange={(e) => setIataInput(e.target.value.toUpperCase())}
-                            inputProps={{ maxLength: 3 }}
+                            onChange={(e) => setIataInput(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                            slotProps={{ htmlInput: { maxLength: 3 } }}
                             sx={{ mb: 2 }}
                         />
 
-                        {iataInput.length === 3 && (
-                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+                        {iataInput.length === 3 && iataStatus !== null && (
+                            <Box role="status" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
                                 {iataStatus ? (
                                     <Chip icon={<CheckCircleIcon />} label="Valid IATA Code" color="success" />
                                 ) : (
@@ -103,13 +97,13 @@ export default function ValidationView() {
                             fullWidth
                             label="Enter 4-Letter Code"
                             value={icaoInput}
-                            onChange={(e) => setIcaoInput(e.target.value.toUpperCase())}
-                            inputProps={{ maxLength: 4 }}
+                            onChange={(e) => setIcaoInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                            slotProps={{ htmlInput: { maxLength: 4 } }}
                             sx={{ mb: 2 }}
                         />
 
-                        {icaoInput.length === 4 && (
-                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+                        {icaoInput.length === 4 && icaoStatus !== null && (
+                            <Box role="status" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
                                 {icaoStatus ? (
                                     <Chip icon={<CheckCircleIcon />} label="Valid ICAO Code" color="success" />
                                 ) : (
