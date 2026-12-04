@@ -10,12 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixes
 
-- **Fuzzy search matches typos in multi-word names.** Only single-word queries were compared with the words of airport names, so `search('John F Kenedy')` and `search('Charles de Gaule')` returned nothing. Now every query word must match some word of the name, as a prefix or within its own typo budget (1 edit from 4 letters, 2 from 8), and the edits must add up to no more than the whole query's budget.
-- **Retired time zone names** — 131 airports used IANA names that have been replaced: `America/Yellowknife` (61) → `America/Edmonton`, `America/Godthab` (56) → `America/Nuuk`, `America/Thunder_Bay` (5) → `America/Toronto`, `America/Pangnirtung` (5) → `America/Iqaluit`, `Europe/Kiev` (3) → `Europe/Kyiv`, `America/Rainy_River` (1) → `America/Winnipeg`. Offsets are unchanged. The time helpers also map retired names before calling `Intl.DateTimeFormat`, since runtimes built with small ICU data may reject them.
+- **Elevations corrected for about 9,600 airports** ([#8](https://github.com/aashishvanand/airport-data-js/issues/8)). Many `elevation_ft` values were wrong, some by thousands of feet (Key West EYW had 19,371 ft; it is 3). Each airport now takes the OurAirports value when a record with its code lies within 10 km: 5,971 corrected, 3,681 filled in, and 3 impossible values cleared. Three airports where OurAirports stores the runway length instead are overridden from Wikipedia: Zhangjiajie DYG (712 ft), Mianyang MIG (1,703 ft) and Delingha HXD (9,380 ft). No airport is now above 14,600 ft; Daocheng DCY, the highest in the world, is 14,472 ft.
+- **Fuzzy search matches typos in multi-word names.** Only single-word queries were compared with the words of airport names, so `search('John F Kenedy')` and `search('Charles de Gaule')` returned nothing. Now every query word must match a different word of the name, as a prefix or within its own typo budget (1 edit from 4 letters, 2 from 8), and the edits must add up to no more than the whole query's budget. `search('kenedy john')` finds JFK; `search('john john kenedy')` does not, because JFK's name has one "john".
+- **Each query word needs its own name word in exact matches too**: `search('john john kennedy')` no longer returns JFK.
+- **A closer name match decides the fuzzy score.** A typo query that was close enough to the city was never compared with the name, so `search('sa josee')` scored SJC on its city ("San Jose", 2 edits) instead of its name ("San" + "Jose", 1 edit) and ranked it below SJE, SJP and GSJ. SJC now comes first.
+- **Retired time zone spellings renamed**: `America/Godthab` (56 airports) → `America/Nuuk` and `Europe/Kiev` (3) → `Europe/Kyiv`, the two in the data from the tz database's list of alternate names for the same location. Zones IANA merged into others, such as `America/Yellowknife`, keep their own name. Offsets are unchanged.
+- **`getAirportsByTimezone` accepts retired spellings**: `'Europe/Kiev'` returns the same airports as `'Europe/Kyiv'`, and `'America/Godthab'` the same as `'America/Nuuk'`. Surrounding whitespace is ignored.
+- **`getLocalTime().isDst` is false after a permanent offset change.** Moscow after October 2014, Turkey after September 2016 and Morocco after October 2026 read as DST, because that year's January and July offsets agreed with each other but not with the new one. Real summer time is unchanged, including Turkey's in summer 2016 and Morocco's Ramadan shift.
+- **`search`'s `types` filter ignores surrounding whitespace**, as its validation already did: `types: [' LARGE_AIRPORT ']` used to return nothing.
 
 ### 🔧 Tooling
 
-- `npm run check:duplicates` fails on retired time zone names.
+- The weekly OurAirports refresh sets `elevation_ft` on every matched airport (`scripts/elevation.ts`), so the corrections stay. `npx tsx scripts/fix_elevations.ts` applies the same step on its own.
+- `npm run check:duplicates` fails on retired time zone spellings and on elevations outside -1,500 to 14,600 ft.
 
 ## [4.1.1] - 2026-11-25
 

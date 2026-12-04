@@ -534,6 +534,8 @@ export declare function findAirports(filters?: AirportFilters): Promise<Airport[
  * Uses a pre-built index for O(1) lookup.
  *
  * @param timezone - The IANA timezone identifier (e.g., 'Europe/London', 'Asia/Singapore').
+ *   A retired spelling finds the airports under its current name: 'Europe/Kiev' finds
+ *   those in 'Europe/Kyiv'.
  * @returns Array of matching airports.
  * @throws If the timezone string is empty.
  *

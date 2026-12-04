@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { Airport } from '../src/index';
-import { LEGACY_TIMEZONES } from '../src/legacy_timezones';
+import { TZ_RENAMES } from '../src/tz_renames';
+import { isPlausibleElevation, MAX_PLAUSIBLE_ELEVATION_FT, MIN_PLAUSIBLE_ELEVATION_FT } from './elevation';
 
 console.log('🔍 Validating airport dataset...\n');
 
@@ -88,6 +89,7 @@ const badType: FieldIssue[] = [];
 const badCountryCode: FieldIssue[] = [];
 const badScheduledService: FieldIssue[] = [];
 const badUtc: FieldIssue[] = [];
+const badElevation: FieldIssue[] = [];
 const badTimezone: FieldIssue[] = [];
 const badCity: FieldIssue[] = [];
 const badCodeType: FieldIssue[] = [];
@@ -140,11 +142,15 @@ airportsData.forEach(airport => {
     if (typeof airport.utc !== 'number' || !isFinite(airport.utc)) {
         badUtc.push({ code: label, reason: `utc=${JSON.stringify(airport.utc)}` });
     }
+    if (airport.elevation_ft !== null && airport.elevation_ft !== undefined
+        && (typeof airport.elevation_ft !== 'number' || !isPlausibleElevation(airport.elevation_ft))) {
+        badElevation.push({ code: label, reason: `elevation_ft=${JSON.stringify(airport.elevation_ft)}` });
+    }
 
     if (!isValidTimeZone(airport.time)) {
         badTimezone.push({ code: label, reason: `time=${JSON.stringify(airport.time)}` });
-    } else if (Object.prototype.hasOwnProperty.call(LEGACY_TIMEZONES, airport.time)) {
-        badTimezone.push({ code: label, reason: `time="${airport.time}" is retired, use "${LEGACY_TIMEZONES[airport.time]}"` });
+    } else if (Object.prototype.hasOwnProperty.call(TZ_RENAMES, airport.time)) {
+        badTimezone.push({ code: label, reason: `time="${airport.time}" is a retired spelling, use "${TZ_RENAMES[airport.time]}"` });
     }
     if (typeof airport.city !== 'string' || typeof airport.city_code !== 'string' || (airport.city_code !== '' && !/^[A-Z]{3}$/.test(airport.city_code))) {
         badCity.push({ code: label, reason: `city=${JSON.stringify(airport.city)} city_code=${JSON.stringify(airport.city_code)}` });
@@ -189,6 +195,7 @@ reportIssues('Airport type', badType);
 reportIssues('Country code format', badCountryCode);
 reportIssues('scheduled_service value (must be "TRUE" or "FALSE")', badScheduledService);
 reportIssues('utc field (must be numeric)', badUtc);
+reportIssues(`elevation_ft (must be ${MIN_PLAUSIBLE_ELEVATION_FT} to ${MAX_PLAUSIBLE_ELEVATION_FT} ft or null)`, badElevation);
 reportIssues('IANA timezone (time field)', badTimezone);
 reportIssues('city / city_code fields', badCity);
 reportIssues('iata/icao field type (must be strings)', badCodeType);

@@ -13,6 +13,8 @@
  *      location (scripts/continent.ts).
  *   5. Reports, without changing, IATA codes that differ between the dataset and
  *      OurAirports so a human can review them.
+ *   6. Sets `elevation_ft` from OurAirports on every record it matches within 10 km,
+ *      and clears impossible values on the rest (scripts/elevation.ts).
  *
  * Usage:
  *   npx tsx scripts/refresh_ourairports.ts [--csv path] [--runways path]
@@ -29,6 +31,7 @@ import path from 'node:path';
 import { parse } from 'csv-parse/sync';
 import type { Airport } from '../src/index';
 import { continentFor, dominantContinents } from './continent';
+import { applyElevations, buildElevationIndex } from './elevation';
 
 const OURAIRPORTS_URL = 'https://davidmegginson.github.io/ourairports-data/airports.csv';
 const RUNWAYS_URL = 'https://davidmegginson.github.io/ourairports-data/runways.csv';
@@ -298,6 +301,7 @@ async function main(): Promise<void> {
         continentChanged: [] as string[],
         cityFilled: 0,
         cityCodeFilled: 0,
+        elevation: '',
     };
 
     // 1 + 2: enrich existing records
@@ -332,7 +336,6 @@ async function main(): Promise<void> {
             airport.iata = oaIata;
             usedIata.add(oaIata);
             Object.assign(airport, trackingUrls(oaIata, String(airport.icao)));
-            if (airport.elevation_ft === null) airport.elevation_ft = num(oa.elevation_ft);
             if (!airport.wikipedia) airport.wikipedia = httpUrl(oa.wikipedia_link);
             if (!airport.website) airport.website = httpUrl(oa.home_link);
             log.iataFilled.push(`${oaIata} → ${airport.icao} (${airport.airport})`);
@@ -425,6 +428,10 @@ async function main(): Promise<void> {
         log.added.push(`${iata} ${icao || '----'} ${record.airport} (${record.country_code})${explicit ? '' : ' [scheduled]'}`);
     }
 
+    // 6: elevation from OurAirports, after 3 so added records get the same rules
+    const elevation = applyElevations(data, buildElevationIndex(oaRows));
+    log.elevation = `updated ${elevation.updated}, filled ${elevation.filled}, cleared ${elevation.nulled}, overridden ${elevation.overridden}`;
+
     for (const code of EXTRA_ADDS) {
         if (!usedIata.has(code)) console.warn(`⚠️  --add ${code}: not found in OurAirports or could not be added`);
     }
@@ -434,6 +441,7 @@ async function main(): Promise<void> {
     lines.push(`## OurAirports refresh`, '');
     lines.push(`- Records: ${data.length}`);
     lines.push(`- city changed: ${log.cityFilled}, city_code changed: ${log.cityCodeFilled}`);
+    lines.push(`- elevation_ft: ${log.elevation}`);
     lines.push('', `### ${WRITE ? 'Added' : 'To add'} (${log.added.length})`, ...log.added.map(s => `- ${s}`));
     if (!AUTO_ADD) {
         lines.push('', `### New scheduled-service airports to review (${log.candidates.length})`, ...log.candidates.map(s => `- ${s}`));
