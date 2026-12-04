@@ -11,6 +11,7 @@ describe('Data fixes', () => {
         expect((await at('CQW')).elevation_ft).toBe(5730); // OurAirports has metres: 1747
         expect((await at('HTT')).elevation_ft).toBe(9662); // OurAirports has metres: 2945
         expect((await at('PZI')).elevation_ft).toBe(6483);
+        expect((await at('CML')).elevation_ft).toBe(780); // OurAirports has metres: 241
         expect((await at('EYW')).elevation_ft).toBe(3);
         expect((await at('CXR')).city).toBe('Nha Trang');
         expect((await at('ENU')).city).toBe('Enugu');
