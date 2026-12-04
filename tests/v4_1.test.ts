@@ -516,6 +516,11 @@ describe('Input validation and edge cases', () => {
         expect(ramadan.isDst).toBe(true);
         const winter: AirportLocalTime = await lib.getLocalTime('CMN', '2025-01-15T12:00:00Z');
         expect(winter.isDst).toBe(false);
+        // 2026's shift is DST too, even where tzdb 2026f makes UTC+0 permanent from
+        // October: Morocco goes back to UTC+1 after Ramadan first. After October, UTC+0
+        // (or UTC+1 on older tz data) is the standard.
+        expect((await lib.getLocalTime('CMN', '2026-03-15T12:00:00Z')).isDst).toBe(true);
+        expect((await lib.getLocalTime('CMN', '2026-12-01T12:00:00Z')).isDst).toBe(false);
     });
 
     test('code lookups accept lowercase and padded input', async () => {

@@ -1665,14 +1665,31 @@ function hasDaylightName(timeZone: string, instant: Date): boolean {
 }
 
 /**
+ * Whether a zone keeps `offset` from `instant` to 1 January of the next year, checked on
+ * the 1st and 15th of each remaining month. A temporary shift such as Morocco's Ramadan
+ * change (about a month) ends before then; a permanent change of the standard does not.
+ * @private
+ */
+function holdsUntilNextYear(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    for (let month = 0; month < 12; month++) {
+        for (const day of [1, 15]) {
+            const d = new Date(0);
+            d.setUTCFullYear(year, month, day);
+            if (d.getTime() > instant.getTime() && zonedParts(timeZone, d).offsetMinutes !== offset) return false;
+        }
+    }
+    return true;
+}
+
+/**
  * Whether an instant is shifted from its zone's standard offset.
  *
  * The standard offset is the lower of the January/July offsets, which works in both
  * hemispheres and counts a temporary backward shift (Morocco's Ramadan change, a
  * negative DST) as DST.
  *
- * A permanent change of the standard offset is not DST. When the new offset holds all
- * of the next year: a backward change is the new standard (Moscow, October 2014;
+ * A permanent change of the standard offset is not DST. When the new offset holds from
+ * the instant through all of the next year: a backward change is the new standard (Moscow, October 2014;
  * Morocco, October 2026); a forward one asks the zone's name, which tells a DST period
  * later made permanent (Turkey, summer 2016) from a new standard (Turkey after
  * September 2016, Moscow 2011). Same rule as airport-data-python.
@@ -1684,7 +1701,9 @@ function isDaylightSaving(timeZone: string, instant: Date, year: number, offset:
     if (offset === standard) return false;
     if (year < 9999) {
         const [nextJan, nextJul] = yearOffsets(timeZone, year + 1);
-        if (nextJan === offset && nextJul === offset) return offset > standard && hasDaylightName(timeZone, instant);
+        if (nextJan === offset && nextJul === offset && holdsUntilNextYear(timeZone, instant, year, offset)) {
+            return offset > standard && hasDaylightName(timeZone, instant);
+        }
     }
     return true;
 }
