@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Changes flow feature branch -> main -> release. CodeRabbit always reviews PRs into
+# the default branch (main); this adds the main -> release PRs.
+reviews:
+  auto_review:
+    enabled: true
+    base_branches:
+      - release
