@@ -1,4 +1,5 @@
 import { ungzip } from 'pako';
+import { currentTimeZoneName } from './tz_renames';
 import { clearPayload, getPayload } from './state';
 
 // ============================================================================
@@ -502,7 +503,8 @@ function getContinentIndex(): Map<string, Airport[]> {
  * @private
  */
 function getTimezoneIndex(): Map<string, Airport[]> {
-    if (!timezoneIndex) timezoneIndex = buildIndex(airport => airport.time);
+    // Keyed by the current name, so 'Europe/Kiev' and 'Europe/Kyiv' find the same airports.
+    if (!timezoneIndex) timezoneIndex = buildIndex(airport => currentTimeZoneName(airport.time));
     return timezoneIndex;
 }
 
@@ -655,6 +657,29 @@ function sortByImportance(airports: Airport[]): Airport[] {
         .map((airport, i) => ({ airport, i, score: importanceScore(airport) }))
         .sort((a, b) => b.score - a.score || a.i - b.i)
         .map(entry => entry.airport);
+}
+
+/**
+ * Whether each query word starts a different name word ("john john" needs two "john"s).
+ * A small bipartite match: a word takes a free name word, or moves its owner elsewhere.
+ * @private
+ */
+function prefixesDistinctWords(qTokens: string[], nameTokens: string[]): boolean {
+    if (qTokens.length > nameTokens.length) return false;
+    const owner = new Map<number, number>(); // name word index -> query word index
+    const place = (qi: number, seen: Set<number>): boolean => {
+        for (let ni = 0; ni < nameTokens.length; ni++) {
+            if (seen.has(ni) || !nameTokens[ni].startsWith(qTokens[qi])) continue;
+            seen.add(ni);
+            const current = owner.get(ni);
+            if (current === undefined || place(current, seen)) {
+                owner.set(ni, qi);
+                return true;
+            }
+        }
+        return false;
+    };
+    return qTokens.every((_, qi) => place(qi, new Set()));
 }
 
 /**
@@ -869,7 +894,8 @@ function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
                 indexed = getTypeIndex().get(filterValue as string) || [];
                 break;
             case 'time':
-                indexed = getTimezoneIndex().get(filterValue as string) || [];
+                // Same key as the index: 'Europe/Kiev' finds the 'Europe/Kyiv' airports.
+                indexed = getTimezoneIndex().get(currentTimeZoneName(String(filterValue).trim())) || [];
                 break;
             case 'iata':
                 indexed = getIataIndex().get(filterValue as string) || [];
@@ -1060,7 +1086,7 @@ export async function searchByName(query: string = ''): Promise<Airport[]> {
     }
     const normalizedQuery = normalizeText(query);
     if (normalizedQuery.length < 2) {
-        throw new Error("Search query must contain at least 2 letters or digits.");
+        throw new Error("Search query must contain at least 2 Latin letters or digits.");
     }
     const keys = getSearchKeys();
     const results = getData().filter((_, i) => keys[i].name.includes(normalizedQuery));
@@ -1250,7 +1276,7 @@ const CITY_ALIASES: Record<string, string[]> = {
     'delhi': ['DEL'], 'goa': ['GOI', 'GOX'], 'athens': ['ATH'], 'brussels': ['BRU'],
     'taipei': ['TPE'], 'nagoya': ['NGO'], 'macau': ['MFM'], 'macao': ['MFM'],
     'florence': ['FLR'], 'venice': ['VCE'], 'naples': ['NAP'], 'cologne': ['CGN'],
-    'saint petersburg': ['LED'], 'st petersburg': ['LED'], 'rio': ['RIO'],
+    'saint petersburg': ['LED'], 'st petersburg': ['LED'], 'rio': ['RIO'], 'izmir': ['IZM'],
     // Local names where the data uses the English name
     'roma': ['ROM'], 'milano': ['MIL'], 'moskva': ['MOW'], 'wien': ['VIE'],
     'praha': ['PRG'], 'lisboa': ['LIS'], 'geneve': ['GVA'], 'bruxelles': ['BRU'],
@@ -1278,7 +1304,7 @@ const MATCH_SCORES: Record<SearchMatchType, number> = {
 function _search(query: string, options: SearchOptions = {}): Array<{ airport: Airport; score: number; matchType: SearchMatchType }> {
     const limit = options.limit ?? 10;
     const allowFuzzy = options.fuzzy !== false;
-    const typeFilter = options.types && options.types.length > 0 ? new Set(options.types.map(t => t.toLowerCase())) : null;
+    const typeFilter = options.types && options.types.length > 0 ? new Set(options.types.map(t => t.trim().toLowerCase())) : null;
 
     const q = normalizeText(query);
     if (q.length < 2) return [];
@@ -1295,6 +1321,60 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
         !(typeFilter && !typeFilter.has((airport.type || '').toLowerCase())) &&
         !(options.country_code && airport.country_code !== options.country_code);
     const matchedCityCodes = new Set<string>(cityAliases(q));
+
+    // Multi-word typos ("john f kenedy"): every query word must match some name word,
+    // either as a prefix (0 edits) or within the word's own typo budget, and the summed
+    // edits must stay within the whole query's budget.
+    const tokenDistances = new Map<string, number>();
+    const tokenDistance = (token: string, target: string): number => {
+        const cacheKey = `${token} ${target}`;
+        let d = tokenDistances.get(cacheKey);
+        if (d === undefined) {
+            if (target.startsWith(token)) {
+                d = 0;
+            } else {
+                const budget = token.length >= 8 ? 2 : token.length >= 4 ? 1 : 0;
+                d = boundedEditDistance(token, target, budget);
+                if (d > budget) d = maxEdits + 1;
+            }
+            tokenDistances.set(cacheKey, d);
+        }
+        return d;
+    };
+    // Every query word must match a different name word; the edits add up and the total
+    // must stay within the query's budget ("john f kenedy" -> John F. Kennedy, but not
+    // "john john kenedy", which has one "john" too many). The cheapest assignment wins.
+    const multiTokenDistance = (nameTokens: string[]): number => {
+        if (qTokens.length > nameTokens.length) return maxEdits + 1;
+        const candidates: Array<Array<[number, number]>> = [];
+        for (const token of qTokens) {
+            const options: Array<[number, number]> = [];
+            nameTokens.forEach((n, j) => {
+                const d = tokenDistance(token, n);
+                if (d <= maxEdits) options.push([d, j]);
+            });
+            if (options.length === 0) return maxEdits + 1;
+            options.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+            candidates.push(options);
+        }
+        // Words with the fewest options first, so dead ends are found early.
+        const order = candidates.map((_, k) => k).sort((a, b) => candidates[a].length - candidates[b].length);
+        let best = maxEdits + 1;
+        const used = new Set<number>();
+        const assign = (pos: number, total: number): void => {
+            if (total >= best) return;
+            if (pos === order.length) { best = total; return; }
+            for (const [d, j] of candidates[order[pos]]) {
+                if (total + d >= best) break;
+                if (used.has(j)) continue;
+                used.add(j);
+                assign(pos + 1, total + d);
+                used.delete(j);
+            }
+        };
+        assign(0, 0);
+        return best;
+    };
 
     for (let i = 0; i < data.length; i++) {
         const airport = data[i];
@@ -1317,7 +1397,8 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
             score = 7000; matchType = 'city';
         } else if (key.name.startsWith(q)) {
             score = 6500; matchType = 'name';
-        } else if (qTokens.every(t => key.nameTokens.some(n => n.startsWith(t)))) {
+        } else if (qTokens.every(t => key.nameTokens.some(n => n.startsWith(t)))
+            && (qTokens.length === 1 || prefixesDistinctWords(qTokens, key.nameTokens))) {
             score = 5000; matchType = 'name';
         } else if (key.name.includes(q) || (key.city && key.city.includes(q))) {
             score = 4000; matchType = key.name.includes(q) ? 'name' : 'city';
@@ -1328,11 +1409,15 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
         } else if (allowFuzzy && maxEdits > 0) {
             let best = maxEdits + 1;
             if (key.city) best = boundedEditDistance(q, key.city, maxEdits);
-            if (best > maxEdits && qTokens.length === 1) {
-                for (const token of key.nameTokens) {
-                    const d = boundedEditDistance(q, token, maxEdits);
-                    if (d < best) best = d;
-                    if (best === 1) break;
+            if (best > 0) {
+                if (qTokens.length === 1) {
+                    for (const token of key.nameTokens) {
+                        const d = boundedEditDistance(q, token, maxEdits);
+                        if (d < best) best = d;
+                        if (best <= 1) break;
+                    }
+                } else {
+                    best = Math.min(best, multiTokenDistance(key.nameTokens));
                 }
             }
             if (best <= maxEdits) {
@@ -1406,7 +1491,7 @@ export async function search(query: string = '', options: SearchOptions = {}): P
     }
     const normalizedQuery = normalizeText(query);
     if (normalizedQuery.length < 2) {
-        throw new Error("Search query must contain at least 2 letters or digits.");
+        throw new Error("Search query must contain at least 2 Latin letters or digits.");
     }
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
         throw new Error("Invalid options. Provide an object with optional limit, scheduledOnly, types, country_code, and fuzzy fields.");
@@ -1551,6 +1636,80 @@ function zonedParts(timeZone: string, date: Date) {
 }
 
 /**
+ * UTC offsets (minutes) on 1 January and 1 July of a year.
+ * @private
+ */
+function yearOffsets(timeZone: string, year: number): [number, number] {
+    const at = (month: number) => {
+        const d = new Date(0);
+        d.setUTCFullYear(year, month, 1);
+        return zonedParts(timeZone, d).offsetMinutes;
+    };
+    return [at(0), at(6)];
+}
+
+const longNameFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * Whether the zone's long name at an instant marks summer time ("Eastern European
+ * Summer Time", "Pacific Daylight Time"). Intl has no DST flag; this stands in for it.
+ * @private
+ */
+function hasDaylightName(timeZone: string, instant: Date): boolean {
+    let fmt = longNameFormatterCache.get(timeZone);
+    if (!fmt) {
+        fmt = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'long' });
+        longNameFormatterCache.set(timeZone, fmt);
+    }
+    const name = fmt.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value ?? '';
+    return /Daylight|Summer/i.test(name);
+}
+
+/**
+ * Whether a zone keeps `offset` from `instant` to 1 January of the next year, checked on
+ * the 1st and 15th of each remaining month. A temporary shift such as Morocco's Ramadan
+ * change (about a month) ends before then; a permanent change of the standard does not.
+ * @private
+ */
+function holdsUntilNextYear(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    for (let month = 0; month < 12; month++) {
+        for (const day of [1, 15]) {
+            const d = new Date(0);
+            d.setUTCFullYear(year, month, day);
+            if (d.getTime() > instant.getTime() && zonedParts(timeZone, d).offsetMinutes !== offset) return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Whether an instant is shifted from its zone's standard offset.
+ *
+ * The standard offset is the lower of the January/July offsets, which works in both
+ * hemispheres and counts a temporary backward shift (Morocco's Ramadan change, a
+ * negative DST) as DST.
+ *
+ * A permanent change of the standard offset is not DST. When the new offset holds from
+ * the instant through all of the next year: a backward change is the new standard (Moscow, October 2014;
+ * Morocco, October 2026); a forward one asks the zone's name, which tells a DST period
+ * later made permanent (Turkey, summer 2016) from a new standard (Turkey after
+ * September 2016, Moscow 2011). Same rule as airport-data-python.
+ * @private
+ */
+function isDaylightSaving(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    const [jan, jul] = yearOffsets(timeZone, year);
+    const standard = Math.min(jan, jul);
+    if (offset === standard) return false;
+    if (year < 9999) {
+        const [nextJan, nextJul] = yearOffsets(timeZone, year + 1);
+        if (nextJan === offset && nextJul === offset && holdsUntilNextYear(timeZone, instant, year, offset)) {
+            return offset > standard && hasDaylightName(timeZone, instant);
+        }
+    }
+    return true;
+}
+
+/**
  * Formats an offset in minutes as "+HH:MM".
  * @private
  */
@@ -1561,12 +1720,14 @@ function formatOffset(minutes: number): string {
 }
 
 /**
- * Resolves an airport's time zone, or null if the airport is unknown.
+ * Resolves an airport's IANA time zone as stored (merged zones such as America/Yellowknife
+ * keep their own name), or null if the airport is unknown.
  * @private
  */
 function _getTimeZone(code: string): string | null {
     const airport = _getAirportByCodeDirect(code);
-    return airport && airport.time ? airport.time : null;
+    if (!airport || !airport.time) return null;
+    return airport.time;
 }
 
 /**
@@ -1612,13 +1773,7 @@ export async function getLocalTime(code: string, date?: DateInput): Promise<Airp
     const instant = toDate(date);
     const p = zonedParts(timeZone, instant);
 
-    // The standard offset is the lower of the January/July offsets (works for both hemispheres).
-    // When they agree, any different offset is a temporary shift (e.g. Morocco's Ramadan
-    // change, which is a negative DST and otherwise looks like a constant offset all year).
-    const jan = zonedParts(timeZone, new Date(Date.UTC(p.year, 0, 1))).offsetMinutes;
-    const jul = zonedParts(timeZone, new Date(Date.UTC(p.year, 6, 1))).offsetMinutes;
-    const standardOffset = jan === jul ? jan : Math.min(jan, jul);
-    const isDst = p.offsetMinutes !== standardOffset;
+    const isDst = isDaylightSaving(timeZone, instant, p.year, p.offsetMinutes);
 
     const pad = (n: number, w = 2) => String(n).padStart(w, '0');
     const dateStr = `${pad(p.year, 4)}-${pad(p.month)}-${pad(p.day)}`;
@@ -1701,6 +1856,8 @@ export async function findAirports(filters: AirportFilters = {}): Promise<Airpor
  * Uses a pre-built index for O(1) lookup.
  *
  * @param timezone - The IANA timezone identifier (e.g., 'Europe/London', 'Asia/Singapore').
+ *   A retired spelling finds the airports under its current name: 'Europe/Kiev' finds
+ *   those in 'Europe/Kyiv'.
  * @returns Array of matching airports.
  * @throws If the timezone string is empty.
  *
@@ -1711,9 +1868,9 @@ export async function findAirports(filters: AirportFilters = {}): Promise<Airpor
  * ```
  */
 export async function getAirportsByTimezone(timezone: string = ''): Promise<Airport[]> {
-    if (!timezone) throw new Error("Timezone cannot be empty.");
+    if (typeof timezone !== 'string' || timezone.trim() === '') throw new Error("Timezone cannot be empty.");
     const index = getTimezoneIndex();
-    const results = index.get(timezone) || [];
+    const results = index.get(currentTimeZoneName(timezone.trim())) || [];
     return copyAirports(results);
 }
 

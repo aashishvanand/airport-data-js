@@ -3,7 +3,24 @@ import type { Airport, AirportSearchResult, AirportLocalTime } from '../types/in
 const lib = require('../lib/index.js');
 const lite = require('../lib/lite.js');
 
+const codesOf = (r: Airport[]) => r.map(a => a.iata || a.icao);
+
 describe('Data fixes', () => {
+    test('elevations and cities that are wrong in OurAirports are overridden', async () => {
+        const at = async (iata: string) => (await lib.getAirportByIata(iata))[0];
+        expect((await at('CQW')).elevation_ft).toBe(5730); // OurAirports has metres: 1747
+        expect((await at('HTT')).elevation_ft).toBe(9662); // OurAirports has metres: 2945
+        expect((await at('PZI')).elevation_ft).toBe(6483);
+        expect((await at('EYW')).elevation_ft).toBe(3);
+        expect((await at('CXR')).city).toBe('Nha Trang');
+        expect((await at('ENU')).city).toBe('Enugu');
+    });
+
+    test('Izmir finds both airports of its metro area', async () => {
+        expect(codesOf(await lib.getAirportsByCity('Izmir')).sort()).toEqual(['ADB', 'IGL']);
+        expect(codesOf(await lib.search('izmir'))).toEqual(expect.arrayContaining(['ADB', 'IGL']));
+    });
+
     test('OGG is in Oceania like the other Hawaiian airports', async () => {
         const [ogg]: Airport[] = await lib.getAirportByIata('OGG');
         expect(ogg.continent).toBe('OC');
@@ -192,6 +209,31 @@ describe('search', () => {
         expect(await lib.search('frankfrut', { fuzzy: false })).toEqual([]);
     });
 
+    test('typo-tolerant across multi-word names', async () => {
+        const jfk: AirportSearchResult[] = await lib.search('John F Kenedy');
+        expect(jfk[0].iata).toBe('JFK');
+        expect(jfk[0].matchType).toBe('fuzzy');
+        expect(jfk[0].score).toBe(929.57);
+        expect((await lib.search('Charles de Gaule'))[0].iata).toBe('CDG');
+        expect((await lib.search('heathrow airprt'))[0].iata).toBe('LHR');
+        // Two typos in a 19-letter query: each word within its budget, total within 2.
+        expect((await lib.search('Kenedy Internatonal'))[0].score).toBe(729.57);
+        // Every word must match: an unrelated word rules the airport out.
+        expect((await lib.search('Kenedy zzzzzz')).map((a: Airport) => a.iata)).not.toContain('JFK');
+        expect(await lib.search('John F Kenedy', { fuzzy: false })).toEqual([]);
+        // A name match closer than the city match decides the score: "sa josee" is
+        // 2 edits from the city "San Jose" but 1 from the name words "San" + "Jose".
+        expect((await lib.search('sa josee'))[0].iata).toBe('SJC');
+        expect((await lib.search('kenedy john'))[0].iata).toBe('JFK');
+    });
+
+    test('each query word needs its own name word', async () => {
+        // JFK's name has one "john": a second one must not reuse it, typo or not.
+        expect(codes(await lib.search('john john kenedy', { limit: 50 }))).not.toContain('JFK');
+        expect(codes(await lib.search('john john kennedy', { limit: 50 }))).not.toContain('JFK');
+        expect((await lib.search('john kennedy'))[0].iata).toBe('JFK');
+    });
+
     test('former and alternative city names', async () => {
         expect((await lib.search('bangalore'))[0].iata).toBe('BLR');
         expect((await lib.search('bombay'))[0].iata).toBe('BOM');
@@ -207,6 +249,8 @@ describe('search', () => {
         expect(codes(r).sort()).toEqual(['CDG', 'ORY']);
         const large: AirportSearchResult[] = await lib.search('london', { types: ['large_airport'] });
         expect(large.every(a => a.type === 'large_airport')).toBe(true);
+        // Validation accepts padded types, so the filter must too.
+        expect(codes(await lib.search('london', { types: [' LARGE_AIRPORT '] }))).toEqual(codes(large));
     });
 
     test('results are sorted by score', async () => {
@@ -439,12 +483,62 @@ describe('Input validation and edge cases', () => {
         expect((await lib.search('Tromsø'))[0].iata).toBe('TOS');
     });
 
+    test('time zones use current names, and merged zones keep their own', async () => {
+        const all: Airport[] = await lib.findAirports({});
+        // Retired spellings of the same location (tzdb 'backward') are renamed in the data...
+        expect(all.filter(a => a.time === 'America/Godthab' || a.time === 'Europe/Kiev')).toEqual([]);
+        expect((await lib.getLocalTime('GOH', '2026-07-01T12:00:00Z')).iso).toBe('2026-07-01T11:00:00-01:00');
+        expect((await lib.getLocalTime('KBP', '2026-07-01T12:00:00Z')).timeZone).toBe('Europe/Kyiv');
+        // ...but a zone IANA merged into another is still the airport's own zone.
+        const yzf: AirportLocalTime = await lib.getLocalTime('YZF', '2026-01-15T12:00:00Z');
+        expect(yzf.timeZone).toBe('America/Yellowknife');
+        expect(yzf.utcOffset).toBe(-7);
+        expect((await lib.getAirportByIata('YQT'))[0].time).toBe('America/Thunder_Bay');
+        expect(codesOf(await lib.getAirportsByTimezone('America/Yellowknife'))).toContain('YZF');
+    });
+
+    test('getAirportsByTimezone accepts retired spellings', async () => {
+        const kyiv = codesOf(await lib.getAirportsByTimezone('Europe/Kyiv'));
+        expect(kyiv).toContain('KBP');
+        expect(codesOf(await lib.getAirportsByTimezone('Europe/Kiev'))).toEqual(kyiv);
+        expect(codesOf(await lib.getAirportsByTimezone(' Europe/Kiev '))).toEqual(kyiv);
+        const nuuk = codesOf(await lib.getAirportsByTimezone('America/Nuuk'));
+        expect(nuuk).toContain('GOH');
+        expect(codesOf(await lib.getAirportsByTimezone('America/Godthab'))).toEqual(nuuk);
+        // findAirports uses the same index and key.
+        expect(codesOf(await lib.findAirports({ time: 'Europe/Kiev' }))).toEqual(kyiv);
+        await expect(lib.getAirportsByTimezone('   ')).rejects.toThrow('Timezone cannot be empty.');
+    });
+
+    test('a permanent offset change is not DST', async () => {
+        const dst = async (code: string, at: string) => (await lib.getLocalTime(code, at)).isDst;
+        // Moscow: summer time until 2010, permanent UTC+4 from March 2011, UTC+3 from October 2014.
+        expect(await dst('SVO', '2010-07-01T12:00:00Z')).toBe(true);
+        expect(await dst('SVO', '2011-06-01T12:00:00Z')).toBe(false);
+        expect(await dst('SVO', '2014-12-01T12:00:00Z')).toBe(false);
+        // Turkey: summer time in July 2016, made permanent in September 2016.
+        expect(await dst('IST', '2016-07-01T12:00:00Z')).toBe(true);
+        expect(await dst('IST', '2016-11-01T12:00:00Z')).toBe(false);
+        // Seasonal zones are unchanged, in both hemispheres.
+        expect(await dst('DUB', '2026-07-01T12:00:00Z')).toBe(true);
+        expect(await dst('DUB', '2026-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('SYD', '2026-01-15T12:00:00Z')).toBe(true);
+        expect(await dst('SYD', '2026-07-01T12:00:00Z')).toBe(false);
+    });
+
     test('Morocco is marked as DST during the Ramadan shift', async () => {
-        const ramadan: AirportLocalTime = await lib.getLocalTime('CMN', '2026-03-05T12:00:00Z');
+        // 2025: tzdb 2026f moves Morocco to UTC+0 for good from October 2026, which makes
+        // the 2026 Ramadan offset the coming standard on newer runtimes.
+        const ramadan: AirportLocalTime = await lib.getLocalTime('CMN', '2025-03-15T12:00:00Z');
         expect(ramadan.utcOffset).toBe(0);
         expect(ramadan.isDst).toBe(true);
-        const winter: AirportLocalTime = await lib.getLocalTime('CMN', '2026-01-15T12:00:00Z');
+        const winter: AirportLocalTime = await lib.getLocalTime('CMN', '2025-01-15T12:00:00Z');
         expect(winter.isDst).toBe(false);
+        // 2026's shift is DST too, even where tzdb 2026f makes UTC+0 permanent from
+        // October: Morocco goes back to UTC+1 after Ramadan first. After October, UTC+0
+        // (or UTC+1 on older tz data) is the standard.
+        expect((await lib.getLocalTime('CMN', '2026-03-15T12:00:00Z')).isDst).toBe(true);
+        expect((await lib.getLocalTime('CMN', '2026-12-01T12:00:00Z')).isDst).toBe(false);
     });
 
     test('code lookups accept lowercase and padded input', async () => {
