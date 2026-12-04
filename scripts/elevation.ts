@@ -20,13 +20,17 @@ export const MAX_PLAUSIBLE_ELEVATION_FT = 14_600;
 export const MIN_PLAUSIBLE_ELEVATION_FT = -1_500;
 
 /**
- * Wrong in OurAirports as well: it holds the runway length (2,600 m, 2,400 m and
- * 3,000 m in feet) instead of the field elevation. Keyed by ICAO.
+ * Wrong in OurAirports as well, keyed by ICAO. The first three hold the runway length
+ * (2,600 m, 2,400 m and 3,000 m in feet); CQW and HTT hold the elevation in metres; PZI
+ * is simply off.
  */
 export const ELEVATION_OVERRIDES: Record<string, { elevationFt: number; source: string }> = {
     ZGDY: { elevationFt: 712, source: 'https://en.wikipedia.org/wiki/Zhangjiajie_Hehua_International_Airport (217 m)' },
     ZUMY: { elevationFt: 1703, source: 'https://zh.wikipedia.org/wiki/绵阳南郊机场 (aerodrome elevation 519.2 m)' },
     ZLDL: { elevationFt: 9380, source: 'https://en.wikipedia.org/wiki/Delingha_Airport (2,860 m)' },
+    ZUWL: { elevationFt: 5730, source: 'https://en.wikipedia.org/wiki/Chongqing_Xiannüshan_Airport (1,746.5 m)' },
+    ZLHX: { elevationFt: 9662, source: 'https://en.wikipedia.org/wiki/Huatugou_Airport (2,945 m)' },
+    ZUZH: { elevationFt: 6483, source: "https://en.wikipedia.org/wiki/Panzhihua_Bao'anying_Airport (1,976 m)" },
 };
 
 /** The OurAirports airports.csv columns this module reads. */
@@ -48,11 +52,13 @@ export interface ElevationTarget {
     elevation_ft: number | null;
 }
 
+/** Every row per code: codes repeat in OurAirports (IATA codes especially), and only one
+ * of the rows may lie near the airport. */
 export interface ElevationIndex {
-    icao_code: Map<string, ElevationRow>;
-    ident: Map<string, ElevationRow>;
-    gps_code: Map<string, ElevationRow>;
-    iata_code: Map<string, ElevationRow>;
+    icao_code: Map<string, ElevationRow[]>;
+    ident: Map<string, ElevationRow[]>;
+    gps_code: Map<string, ElevationRow[]>;
+    iata_code: Map<string, ElevationRow[]>;
 }
 
 export interface ElevationStats {
@@ -69,7 +75,10 @@ export function buildElevationIndex(rows: ElevationRow[]): ElevationIndex {
     for (const row of rows) {
         for (const field of ['icao_code', 'ident', 'gps_code', 'iata_code'] as const) {
             const key = row[field];
-            if (key && !index[field].has(key)) index[field].set(key, row);
+            if (!key) continue;
+            const rows = index[field].get(key);
+            if (rows) rows.push(row);
+            else index[field].set(key, [row]);
         }
     }
     return index;
@@ -93,13 +102,12 @@ export function findElevationMatch(airport: ElevationTarget, index: ElevationInd
     if (!Number.isFinite(airport.latitude) || !Number.isFinite(airport.longitude)) return undefined;
     const icao = airport.icao ? String(airport.icao) : '';
     const candidates = [
-        icao ? index.icao_code.get(icao) : undefined,
-        icao ? index.ident.get(icao) : undefined,
-        icao ? index.gps_code.get(icao) : undefined,
-        airport.iata ? index.iata_code.get(airport.iata) : undefined,
+        ...(icao ? index.icao_code.get(icao) ?? [] : []),
+        ...(icao ? index.ident.get(icao) ?? [] : []),
+        ...(icao ? index.gps_code.get(icao) ?? [] : []),
+        ...(airport.iata ? index.iata_code.get(airport.iata) ?? [] : []),
     ];
     for (const row of candidates) {
-        if (!row) continue;
         const lat = toNumber(row.latitude_deg);
         const lon = toNumber(row.longitude_deg);
         if (lat === null || lon === null) continue;
@@ -125,7 +133,9 @@ export function applyElevations(airports: ElevationTarget[], index: ElevationInd
             continue;
         }
         const row = findElevationMatch(airport, index);
-        const reference = row ? toNumber(row.elevation_ft) : null;
+        const value = row ? toNumber(row.elevation_ft) : null;
+        // An impossible OurAirports value is no reference: keep or clear the current one below.
+        const reference = value !== null && isPlausibleElevation(value) ? value : null;
         if (reference !== null) {
             if (current === null) stats.filled++;
             else if (current !== reference) stats.updated++;

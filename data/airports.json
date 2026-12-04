@@ -34291,7 +34291,7 @@
     "airport": "Chongqing Xiannyushan Airport",
     "latitude": 29.465833,
     "longitude": 107.692222,
-    "elevation_ft": 1747,
+    "elevation_ft": 5730,
     "type": "medium_airport",
     "scheduled_service": "TRUE",
     "wikipedia": "https://en.wikipedia.org/wiki/Chongqing_Xiann\u00fcshan_Airport",
@@ -37448,7 +37448,7 @@
     "flightradar24_url": "https://www.flightradar24.com/airport/CXR",
     "radarbox_url": "https://www.radarbox.com/airport/VVCR",
     "flightaware_url": "https://www.flightaware.com/live/airport/VVCR",
-    "city": "Nha Trang/nha Trang aiurportCam Ranh",
+    "city": "Nha Trang",
     "city_code": "CXR"
   },
   {
@@ -49000,7 +49000,7 @@
     "flightradar24_url": "https://www.flightradar24.com/airport/ENU",
     "radarbox_url": "https://www.radarbox.com/airport/DNEN",
     "flightaware_url": "https://www.flightaware.com/live/airport/DNEN",
-    "city": "Enegu",
+    "city": "Enugu",
     "city_code": "ENU"
   },
   {
@@ -71504,7 +71504,7 @@
     "airport": "Huatugou Airport",
     "latitude": 38.256275,
     "longitude": 90.830354,
-    "elevation_ft": 2945,
+    "elevation_ft": 9662,
     "type": "medium_airport",
     "scheduled_service": "TRUE",
     "wikipedia": "https://en.wikipedia.org/wiki/Huatugou_Airport",
@@ -148794,7 +148794,7 @@
     "airport": "Pan Zhi Hua Bao An Ying",
     "latitude": 26.538734,
     "longitude": 101.793861,
-    "elevation_ft": 1620,
+    "elevation_ft": 6483,
     "type": "medium_airport",
     "scheduled_service": "TRUE",
     "wikipedia": "https://en.wikipedia.org/wiki/Panzhihua_Bao'anying_Airport",

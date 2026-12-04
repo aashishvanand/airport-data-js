@@ -3,7 +3,24 @@ import type { Airport, AirportSearchResult, AirportLocalTime } from '../types/in
 const lib = require('../lib/index.js');
 const lite = require('../lib/lite.js');
 
+const codesOf = (r: Airport[]) => r.map(a => a.iata || a.icao);
+
 describe('Data fixes', () => {
+    test('elevations and cities that are wrong in OurAirports are overridden', async () => {
+        const at = async (iata: string) => (await lib.getAirportByIata(iata))[0];
+        expect((await at('CQW')).elevation_ft).toBe(5730); // OurAirports has metres: 1747
+        expect((await at('HTT')).elevation_ft).toBe(9662); // OurAirports has metres: 2945
+        expect((await at('PZI')).elevation_ft).toBe(6483);
+        expect((await at('EYW')).elevation_ft).toBe(3);
+        expect((await at('CXR')).city).toBe('Nha Trang');
+        expect((await at('ENU')).city).toBe('Enugu');
+    });
+
+    test('Izmir finds both airports of its metro area', async () => {
+        expect(codesOf(await lib.getAirportsByCity('Izmir')).sort()).toEqual(['ADB', 'IGL']);
+        expect(codesOf(await lib.search('izmir'))).toEqual(expect.arrayContaining(['ADB', 'IGL']));
+    });
+
     test('OGG is in Oceania like the other Hawaiian airports', async () => {
         const [ogg]: Airport[] = await lib.getAirportByIata('OGG');
         expect(ogg.continent).toBe('OC');
@@ -466,8 +483,6 @@ describe('Input validation and edge cases', () => {
         expect((await lib.search('Tromsø'))[0].iata).toBe('TOS');
     });
 
-    const codesOf = (r: Airport[]) => r.map(a => a.iata || a.icao);
-
     test('time zones use current names, and merged zones keep their own', async () => {
         const all: Airport[] = await lib.findAirports({});
         // Retired spellings of the same location (tzdb 'backward') are renamed in the data...
@@ -490,6 +505,9 @@ describe('Input validation and edge cases', () => {
         const nuuk = codesOf(await lib.getAirportsByTimezone('America/Nuuk'));
         expect(nuuk).toContain('GOH');
         expect(codesOf(await lib.getAirportsByTimezone('America/Godthab'))).toEqual(nuuk);
+        // findAirports uses the same index and key.
+        expect(codesOf(await lib.findAirports({ time: 'Europe/Kiev' }))).toEqual(kyiv);
+        await expect(lib.getAirportsByTimezone('   ')).rejects.toThrow('Timezone cannot be empty.');
     });
 
     test('a permanent offset change is not DST', async () => {

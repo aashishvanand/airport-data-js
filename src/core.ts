@@ -894,7 +894,8 @@ function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
                 indexed = getTypeIndex().get(filterValue as string) || [];
                 break;
             case 'time':
-                indexed = getTimezoneIndex().get(filterValue as string) || [];
+                // Same key as the index: 'Europe/Kiev' finds the 'Europe/Kyiv' airports.
+                indexed = getTimezoneIndex().get(currentTimeZoneName(String(filterValue).trim())) || [];
                 break;
             case 'iata':
                 indexed = getIataIndex().get(filterValue as string) || [];
@@ -1085,7 +1086,7 @@ export async function searchByName(query: string = ''): Promise<Airport[]> {
     }
     const normalizedQuery = normalizeText(query);
     if (normalizedQuery.length < 2) {
-        throw new Error("Search query must contain at least 2 letters or digits.");
+        throw new Error("Search query must contain at least 2 Latin letters or digits.");
     }
     const keys = getSearchKeys();
     const results = getData().filter((_, i) => keys[i].name.includes(normalizedQuery));
@@ -1275,7 +1276,7 @@ const CITY_ALIASES: Record<string, string[]> = {
     'delhi': ['DEL'], 'goa': ['GOI', 'GOX'], 'athens': ['ATH'], 'brussels': ['BRU'],
     'taipei': ['TPE'], 'nagoya': ['NGO'], 'macau': ['MFM'], 'macao': ['MFM'],
     'florence': ['FLR'], 'venice': ['VCE'], 'naples': ['NAP'], 'cologne': ['CGN'],
-    'saint petersburg': ['LED'], 'st petersburg': ['LED'], 'rio': ['RIO'],
+    'saint petersburg': ['LED'], 'st petersburg': ['LED'], 'rio': ['RIO'], 'izmir': ['IZM'],
     // Local names where the data uses the English name
     'roma': ['ROM'], 'milano': ['MIL'], 'moskva': ['MOW'], 'wien': ['VIE'],
     'praha': ['PRG'], 'lisboa': ['LIS'], 'geneve': ['GVA'], 'bruxelles': ['BRU'],
@@ -1490,7 +1491,7 @@ export async function search(query: string = '', options: SearchOptions = {}): P
     }
     const normalizedQuery = normalizeText(query);
     if (normalizedQuery.length < 2) {
-        throw new Error("Search query must contain at least 2 letters or digits.");
+        throw new Error("Search query must contain at least 2 Latin letters or digits.");
     }
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
         throw new Error("Invalid options. Provide an object with optional limit, scheduledOnly, types, country_code, and fuzzy fields.");
@@ -1867,7 +1868,7 @@ export async function findAirports(filters: AirportFilters = {}): Promise<Airpor
  * ```
  */
 export async function getAirportsByTimezone(timezone: string = ''): Promise<Airport[]> {
-    if (!timezone) throw new Error("Timezone cannot be empty.");
+    if (typeof timezone !== 'string' || timezone.trim() === '') throw new Error("Timezone cannot be empty.");
     const index = getTimezoneIndex();
     const results = index.get(currentTimeZoneName(timezone.trim())) || [];
     return copyAirports(results);

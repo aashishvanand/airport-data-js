@@ -53,6 +53,8 @@ const CITY_CODE_OVERRIDES: Record<string, string> = {
 const CITY_OVERRIDES: Record<string, string> = {
     KTKI: 'McKinney', // OurAirports lists "Dallas"
     FMNH: 'Antalaha', // Antsirabato Airport; OurAirports lists "Antsirabe", 500+ km away
+    VVCR: 'Nha Trang', // Cam Ranh; OurAirports lists "Nha Trang/nha Trang aiurportCam Ranh"
+    DNEN: 'Enugu', // Akanu Ibiam; OurAirports misspells it "Enegu"
 };
 
 /**
