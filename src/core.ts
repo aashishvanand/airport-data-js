@@ -862,10 +862,19 @@ function normalizeFilterValue(key: string, value: unknown): unknown {
  * Internal implementation of findAirports that returns references (no copies).
  * @private
  */
-function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
+function assertFilterObject(filters: unknown): asserts filters is AirportFilters {
     if (filters === null || typeof filters !== 'object' || Array.isArray(filters)) {
         throw new Error("Invalid filters. Provide an object of filter criteria.");
     }
+}
+
+/** True if any filter has a value (undefined values are ignored, as in findAirports). */
+function hasActiveFilters(filters: AirportFilters): boolean {
+    return Object.values(filters).some(v => v !== undefined);
+}
+
+function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
+    assertFilterObject(filters);
 
     const activeFilters: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(filters)) {
@@ -1545,8 +1554,8 @@ export async function search(query: string = '', options: SearchOptions = {}): P
  * ```
  */
 export async function getAirportsByCity(city: string = ''): Promise<Airport[]> {
-    if (typeof city !== 'string' || normalizeText(city).length === 0) {
-        throw new Error("City must be a non-empty string.");
+    if (typeof city !== 'string' || city.length > 100 || normalizeText(city).length === 0) {
+        throw new Error("City must be a non-empty string of at most 100 characters.");
     }
     const key = normalizeText(city);
     const results = new Set(getCityIndex().get(key) || []);
@@ -2217,10 +2226,12 @@ export async function findNearestAirport(lat: number, lon: number, filters: Airp
         throw new Error("Invalid longitude. Must be a finite number between -180 and 180.");
     }
 
+    assertFilterObject(filters);
+
     let nearest: AirportWithDistance | null = null;
     let minDistance = Infinity;
 
-    if (Object.keys(filters).length > 0) {
+    if (hasActiveFilters(filters)) {
         const airports = _findAirportsInternal(filters);
 
         airports.forEach(airport => {
@@ -2312,7 +2323,8 @@ export async function validateIcaoCode(code: string = ''): Promise<boolean> {
  * ```
  */
 export async function getAirportCount(filters: AirportFilters = {}): Promise<number> {
-    if (Object.keys(filters).length === 0) {
+    assertFilterObject(filters);
+    if (!hasActiveFilters(filters)) {
         return getData().length;
     }
     return _findAirportsInternal(filters).length;

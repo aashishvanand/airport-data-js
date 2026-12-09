@@ -7,6 +7,8 @@
  */
 
 import * as api from './core';
+import { airportTools, type ToolDefinition } from './tools';
+import { canonicalToolArgs, validateToolArgs } from './validate-args';
 
 type Args = Record<string, unknown>;
 
@@ -86,7 +88,8 @@ const TOOL_DISPATCH: Record<string, (args: Args) => unknown> = {
  * @param name - One of the names in `airportTools`.
  * @param args - Arguments for the tool.
  * @returns Whatever the underlying function returns.
- * @throws If the tool name is unknown or the arguments are invalid.
+ * @throws If the tool name is unknown, or the arguments do not match the tool's JSON
+ *   Schema (types, required fields, enums, ranges, patterns; undeclared arguments are ignored by the check).
  *
  * @example
  * ```typescript
@@ -96,10 +99,25 @@ const TOOL_DISPATCH: Record<string, (args: Args) => unknown> = {
  * const airport = await executeTool('getAirportByIata', { iataCode: 'LHR' });
  * ```
  */
+const TOOL_SCHEMAS = new Map<string, ToolDefinition>(airportTools.map(tool => [tool.name, tool]));
+
 export async function executeTool(name: string, args: Args = {}): Promise<unknown> {
-    const dispatch = TOOL_DISPATCH[name];
-    if (!dispatch) {
-        throw new Error(`Unknown tool: ${name}. Available tools: ${Object.keys(TOOL_DISPATCH).join(', ')}`);
+    // Own properties only: "constructor", "toString" or "__proto__" must not resolve to
+    // something inherited from Object.prototype.
+    const dispatch = typeof name === 'string' && Object.prototype.hasOwnProperty.call(TOOL_DISPATCH, name)
+        ? TOOL_DISPATCH[name]
+        : undefined;
+    const schema = typeof name === 'string' ? TOOL_SCHEMAS.get(name) : undefined;
+    if (!dispatch || !schema) {
+        const shown = typeof name === 'string' ? name.slice(0, 64) : String(typeof name);
+        throw new Error(`Unknown tool: ${shown}. Available tools: ${Object.keys(TOOL_DISPATCH).join(', ')}`);
     }
-    return dispatch(args);
+    const given = args ?? {};
+    const problems = validateToolArgs(schema, given);
+    if (problems.length > 0) {
+        throw new Error(`Invalid arguments for ${name}: ${problems.join('; ')}`);
+    }
+    // Hand core the values exactly as they were checked (trimmed, case-normalized),
+    // so a value that passes the check cannot fail or match nothing downstream.
+    return dispatch(canonicalToolArgs(schema, given));
 }
