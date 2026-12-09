@@ -19,20 +19,32 @@ function compiled(pattern: string): RegExp {
     return re;
 }
 
+/**
+ * The value as the API will use it: codes are trimmed (their patterns already allow
+ * either case), continents trimmed and upper-cased, airport types trimmed and
+ * lower-cased, as `core` normalizes them. Only used for the pattern and enum checks.
+ */
+function normalized(name: string, value: string): string {
+    if (name === 'continent' || name === 'continentCode') return value.trim().toUpperCase();
+    if (name === 'type' || name === 'types') return value.trim().toLowerCase();
+    return value.trim();
+}
+
 function describe(value: unknown): string {
     if (value === null) return 'null';
     if (Array.isArray(value)) return 'array';
     return typeof value;
 }
 
-function checkScalar(path: string, value: unknown, schema: Pick<ToolProperty, 'type' | 'enum' | 'pattern' | 'minimum' | 'maximum' | 'minLength' | 'maxLength'>): string | null {
+function checkScalar(name: string, path: string, value: unknown, schema: Pick<ToolProperty, 'type' | 'enum' | 'pattern' | 'minimum' | 'maximum' | 'minLength' | 'maxLength'>): string | null {
     switch (schema.type) {
         case 'string':
             if (typeof value !== 'string') return `${path} must be a string, got ${describe(value)}`;
             if (value.length > MAX_STRING_LENGTH) return `${path} is longer than ${MAX_STRING_LENGTH} characters`;
             if (schema.minLength !== undefined && value.length < schema.minLength) return `${path} must have at least ${schema.minLength} characters`;
             if (schema.maxLength !== undefined && value.length > schema.maxLength) return `${path} must have at most ${schema.maxLength} characters`;
-            if (schema.pattern !== undefined && !compiled(schema.pattern).test(value)) return `${path} does not match ${schema.pattern}`;
+            if (schema.pattern !== undefined && !compiled(schema.pattern).test(normalized(name, value))) return `${path} does not match ${schema.pattern}`;
+            if (schema.enum && !schema.enum.includes(normalized(name, value))) return `${path} must be one of ${schema.enum.join(', ')}`;
             break;
         case 'number':
         case 'integer':
@@ -47,18 +59,18 @@ function checkScalar(path: string, value: unknown, schema: Pick<ToolProperty, 't
         default:
             return `${path} has unsupported schema type ${schema.type}`;
     }
-    if (schema.enum && !schema.enum.includes(value as string)) return `${path} must be one of ${schema.enum.join(', ')}`;
+    if (schema.type !== 'string' && schema.enum && !schema.enum.includes(value as string)) return `${path} must be one of ${schema.enum.join(', ')}`;
     return null;
 }
 
 function checkProperty(name: string, value: unknown, schema: ToolProperty): string | null {
-    if (schema.type !== 'array') return checkScalar(name, value, schema);
+    if (schema.type !== 'array') return checkScalar(name, name, value, schema);
     if (!Array.isArray(value)) return `${name} must be an array, got ${describe(value)}`;
     if (schema.minItems !== undefined && value.length < schema.minItems) return `${name} must have at least ${schema.minItems} item(s)`;
     if (schema.maxItems !== undefined && value.length > schema.maxItems) return `${name} must have at most ${schema.maxItems} item(s)`;
     if (schema.items) {
         for (let i = 0; i < value.length; i++) {
-            const problem = checkScalar(`${name}[${i}]`, value[i], schema.items);
+            const problem = checkScalar(name, `${name}[${i}]`, value[i], schema.items);
             if (problem) return problem;
         }
     }
@@ -76,11 +88,12 @@ export function validateToolArgs(tool: ToolDefinition, args: unknown): string[] 
     for (const key of required) {
         if (record[key] === undefined) problems.push(`${key} is required`);
     }
-    for (const [key, value] of Object.entries(record)) {
+    // Every declared argument, read the way dispatch reads it (inherited values
+    // included). Undeclared arguments are passed through unchecked, as in 4.x:
+    // rejecting them would break callers that relied on extra filters (e.g. `city`).
+    for (const key of Object.keys(properties)) {
+        const value = record[key];
         if (value === undefined) continue;
-        // Undeclared arguments are passed through unchecked, as in 4.x: rejecting
-        // them would break callers that relied on extra filters (e.g. `city`).
-        if (!Object.prototype.hasOwnProperty.call(properties, key)) continue;
         const problem = checkProperty(key, value, properties[key]);
         if (problem) problems.push(problem);
     }

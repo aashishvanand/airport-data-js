@@ -46,6 +46,21 @@ describe('executeTool argument validation', () => {
         await expect(lib.executeTool(name, args)).rejects.toThrow(message);
     });
 
+    test('values the API normalizes pass the check as they did in 4.x', async () => {
+        const eu = await lib.getAirportCount({ continent: 'EU' });
+        expect(await lib.executeTool('getAirportCount', { continent: 'eu' })).toBe(eu);
+        expect(await lib.executeTool('getAirportCount', { continent: ' EU ', type: 'Large_Airport' }))
+            .toBe(await lib.getAirportCount({ continent: 'EU', type: 'large_airport' }));
+        const lhr = await lib.executeTool('getAirportByIata', { iataCode: ' lhr ' }) as { iata: string }[];
+        expect(lhr[0].iata).toBe('LHR');
+        await expect(lib.executeTool('getAirportCount', { continent: 'xx' })).rejects.toThrow(/continent must be one of/);
+    });
+
+    test('inherited argument values are checked too', async () => {
+        const args = Object.create({ continent: 'XX' });
+        await expect(lib.executeTool('getAirportCount', args)).rejects.toThrow(/continent must be one of/);
+    });
+
     test('undeclared arguments are ignored by the check, as in 4.x', async () => {
         const lhr = await lib.executeTool('getAirportByIata', { iataCode: 'LHR', extra: 1 });
         expect(lhr[0].iata).toBe('LHR');
