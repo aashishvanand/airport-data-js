@@ -89,7 +89,7 @@ const TOOL_DISPATCH: Record<string, (args: Args) => unknown> = {
  * @param args - Arguments for the tool.
  * @returns Whatever the underlying function returns.
  * @throws If the tool name is unknown, or the arguments do not match the tool's JSON
- *   Schema (types, required fields, enums, ranges, patterns, no unknown arguments).
+ *   Schema (types, required fields, enums, ranges, patterns; undeclared arguments are ignored by the check).
  *
  * @example
  * ```typescript

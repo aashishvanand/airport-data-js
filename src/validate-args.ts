@@ -70,7 +70,7 @@ export function validateToolArgs(tool: ToolDefinition, args: unknown): string[] 
     if (args === null || typeof args !== 'object' || Array.isArray(args)) {
         return [`arguments must be an object, got ${describe(args)}`];
     }
-    const { properties, required, additionalProperties } = tool.parameters;
+    const { properties, required } = tool.parameters;
     const problems: string[] = [];
     const record = args as Record<string, unknown>;
     for (const key of required) {
@@ -78,10 +78,9 @@ export function validateToolArgs(tool: ToolDefinition, args: unknown): string[] 
     }
     for (const [key, value] of Object.entries(record)) {
         if (value === undefined) continue;
-        if (!Object.prototype.hasOwnProperty.call(properties, key)) {
-            if (additionalProperties === false) problems.push(`unknown argument ${key}`);
-            continue;
-        }
+        // Undeclared arguments are passed through unchecked, as in 4.x: rejecting
+        // them would break callers that relied on extra filters (e.g. `city`).
+        if (!Object.prototype.hasOwnProperty.call(properties, key)) continue;
         const problem = checkProperty(key, value, properties[key]);
         if (problem) problems.push(problem);
     }

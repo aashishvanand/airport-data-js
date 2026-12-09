@@ -30,7 +30,6 @@ describe('executeTool argument validation', () => {
     test.each([
         ['getAirportByIata', {}, /iataCode is required/],
         ['getAirportByIata', { iataCode: 123 }, /iataCode must be a string, got number/],
-        ['getAirportByIata', { iataCode: 'LHR', extra: 1 }, /unknown argument extra/],
         ['getAirportByIata', { iataCode: 'LHRX' }, /does not match/],
         ['findNearbyAirports', { lat: 'x', lon: 0 }, /lat must be a finite number/],
         ['findNearbyAirports', { lat: 91, lon: 0 }, /lat must be <= 90/],
@@ -41,11 +40,18 @@ describe('executeTool argument validation', () => {
         ['search', { query: 'london', types: 'large_airport' }, /types must be an array/],
         ['getMultipleAirports', { codes: [] }, /at least 1 item/],
         ['findAirports', { continent: 'XX' }, /continent must be one of/],
-        ['findAirports', { city: 'London' }, /unknown argument city/],
         ['getAirportsByCity', { city: 'x'.repeat(101) }, /at most 100 characters/],
         ['getAirportsByCity', { city: 'x'.repeat(5000) }, /longer than 1000/],
     ])('%s %j is rejected', async (name, args, message) => {
         await expect(lib.executeTool(name, args)).rejects.toThrow(message);
+    });
+
+    test('undeclared arguments are ignored by the check, as in 4.x', async () => {
+        const lhr = await lib.executeTool('getAirportByIata', { iataCode: 'LHR', extra: 1 });
+        expect(lhr[0].iata).toBe('LHR');
+        const london = await lib.executeTool('findAirports', { city: 'London' });
+        expect(london.length).toBeGreaterThan(0);
+        expect(london.every((a: { city: string }) => a.city === 'London')).toBe(true);
     });
 
     test.each([null, [], 'LHR'])('non-object arguments %j are rejected or treated as empty', async (args) => {

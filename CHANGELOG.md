@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 🔒 Security
 
 - **`executeTool` only dispatches its own tools.** `executeTool('constructor', {})`, `'toString'`, `'__proto__'` and other inherited names used to resolve to `Object.prototype` members; they now throw `Unknown tool`.
-- **`executeTool` validates arguments at runtime** against the tool's JSON Schema before calling the library: required fields, types (finite numbers, integers), enums, ranges, string length, patterns, array items and sizes, and no unknown arguments (the schemas already declared `additionalProperties: false`). Errors read `Invalid arguments for <tool>: …`. Calls that passed arguments outside the schema through `executeTool` now fail; call the function directly for the full option set.
+- **`executeTool` validates arguments at runtime** against the tool's JSON Schema before calling the library: required fields, types (finite numbers, integers), enums, ranges, string length, patterns, and array items and sizes. Errors read `Invalid arguments for <tool>: …`. Arguments the schema doesn't declare are not checked and behave as before (e.g. `findAirports({city: 'London'})` still works), so this is not a breaking change.
 
 ### 🐛 Fixes
 
