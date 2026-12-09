@@ -28,26 +28,30 @@
  * });
  * ```
  */
+export interface ToolProperty {
+    type: string;
+    description: string;
+    enum?: string[];
+    items?: {
+        type: string;
+        pattern?: string;
+        enum?: string[];
+    };
+    default?: unknown;
+    minimum?: number;
+    maximum?: number;
+    pattern?: string;
+    minLength?: number;
+    maxLength?: number;
+    minItems?: number;
+    maxItems?: number;
+}
 export interface ToolDefinition {
     name: string;
     description: string;
     parameters: {
         type: 'object';
-        properties: Record<string, {
-            type: string;
-            description: string;
-            enum?: string[];
-            items?: {
-                type: string;
-                pattern?: string;
-            };
-            default?: unknown;
-            minimum?: number;
-            maximum?: number;
-            pattern?: string;
-            minItems?: number;
-            maxItems?: number;
-        }>;
+        properties: Record<string, ToolProperty>;
         required: string[];
         additionalProperties?: false;
     };

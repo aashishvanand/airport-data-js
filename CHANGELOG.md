@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+
+### 🔒 Security
+
+- **`executeTool` only dispatches its own tools.** `executeTool('constructor', {})`, `'toString'`, `'__proto__'` and other inherited names used to resolve to `Object.prototype` members; they now throw `Unknown tool`.
+- **`executeTool` validates arguments at runtime** against the tool's JSON Schema before calling the library: required fields, types (finite numbers, integers), enums, ranges, string length, patterns, array items and sizes, and no unknown arguments (the schemas already declared `additionalProperties: false`). Errors read `Invalid arguments for <tool>: …`. Calls that passed arguments outside the schema through `executeTool` now fail; call the function directly for the full option set.
+
+### 🐛 Fixes
+
+- **Tool schemas match the API better:** `search` now lists `types` and `fuzzy`. `findAirports`, `findNearestAirport` and `getAirportCount` share one filter set (`country_code`, `continent`, `type`, `has_scheduled_service`, `min_runway_ft`, `time`, `city_code`).
+- **Filter objects are checked before use:** `getAirportCount([])`, `getAirportCount(null)` and `findNearestAirport(lat, lon, [])` throw `Invalid filters` instead of returning the total, ignoring the array, or a raw `TypeError`.
+- **`getAirportsByCity` rejects names over 100 characters.**
+
 ## [4.1.2] - 2026-12-04
 
 ### 🐛 Fixes

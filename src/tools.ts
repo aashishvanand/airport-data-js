@@ -29,27 +29,71 @@
  * ```
  */
 
+export interface ToolProperty {
+    type: string;
+    description: string;
+    enum?: string[];
+    items?: { type: string; pattern?: string; enum?: string[] };
+    default?: unknown;
+    minimum?: number;
+    maximum?: number;
+    pattern?: string;
+    minLength?: number;
+    maxLength?: number;
+    minItems?: number;
+    maxItems?: number;
+}
+
 export interface ToolDefinition {
     name: string;
     description: string;
     parameters: {
         type: 'object';
-        properties: Record<string, {
-            type: string;
-            description: string;
-            enum?: string[];
-            items?: { type: string; pattern?: string };
-            default?: unknown;
-            minimum?: number;
-            maximum?: number;
-            pattern?: string;
-            minItems?: number;
-            maxItems?: number;
-        }>;
+        properties: Record<string, ToolProperty>;
         required: string[];
         additionalProperties?: false;
     };
 }
+
+const AIRPORT_TYPES = ['large_airport', 'medium_airport', 'small_airport', 'heliport', 'seaplane_base', 'closed'];
+
+/** Filters shared by findAirports, findNearestAirport and getAirportCount. */
+const FILTER_PROPERTIES: Record<string, ToolProperty> = {
+    country_code: {
+        type: 'string',
+        description: '2-letter ISO country code filter',
+        pattern: '^[A-Za-z]{2}$'
+    },
+    continent: {
+        type: 'string',
+        description: '2-letter continent code filter',
+        enum: ['AF', 'AN', 'AS', 'EU', 'NA', 'OC', 'SA']
+    },
+    type: {
+        type: 'string',
+        description: 'Airport type filter',
+        enum: AIRPORT_TYPES
+    },
+    has_scheduled_service: {
+        type: 'boolean',
+        description: 'Filter by scheduled commercial service availability'
+    },
+    min_runway_ft: {
+        type: 'number',
+        description: 'Minimum runway length in feet',
+        minimum: 0
+    },
+    time: {
+        type: 'string',
+        description: 'IANA timezone filter (e.g., "Europe/London")',
+        maxLength: 64
+    },
+    city_code: {
+        type: 'string',
+        description: '3-letter IATA city/metro code filter (e.g., "NYC")',
+        pattern: '^[A-Za-z]{3}$'
+    }
+};
 
 const toolDefinitions: ToolDefinition[] = [
     {
@@ -245,34 +289,7 @@ const toolDefinitions: ToolDefinition[] = [
         description: 'Advanced multi-criteria airport search. Combine filters with AND logic. Supports country, continent, type, timezone, scheduled service, and minimum runway length filters.',
         parameters: {
             type: 'object',
-            properties: {
-                country_code: {
-                    type: 'string',
-                    description: '2-letter ISO country code filter'
-                },
-                continent: {
-                    type: 'string',
-                    description: '2-letter continent code filter',
-                    enum: ['AF', 'AN', 'AS', 'EU', 'NA', 'OC', 'SA']
-                },
-                type: {
-                    type: 'string',
-                    description: 'Airport type filter',
-                    enum: ['large_airport', 'medium_airport', 'small_airport', 'heliport', 'seaplane_base', 'closed']
-                },
-                has_scheduled_service: {
-                    type: 'boolean',
-                    description: 'Filter by scheduled commercial service availability'
-                },
-                min_runway_ft: {
-                    type: 'number',
-                    description: 'Minimum runway length in feet'
-                },
-                time: {
-                    type: 'string',
-                    description: 'IANA timezone filter'
-                }
-            },
+            properties: { ...FILTER_PROPERTIES },
             required: [] as string[]
         }
     },
@@ -384,15 +401,7 @@ const toolDefinitions: ToolDefinition[] = [
                     minimum: -180,
                     maximum: 180
                 },
-                type: {
-                    type: 'string',
-                    description: 'Optional airport type filter',
-                    enum: ['large_airport', 'medium_airport', 'small_airport', 'heliport', 'seaplane_base']
-                },
-                country_code: {
-                    type: 'string',
-                    description: 'Optional 2-letter country code filter'
-                }
+                ...FILTER_PROPERTIES
             },
             required: ['lat', 'lon']
         }
@@ -432,21 +441,7 @@ const toolDefinitions: ToolDefinition[] = [
         description: 'Get the count of airports matching optional filters. Call with no filters for the total number of airports in the database.',
         parameters: {
             type: 'object',
-            properties: {
-                country_code: {
-                    type: 'string',
-                    description: 'Optional country code filter',
-                    pattern: '^[A-Za-z]{2}$'
-                },
-                type: {
-                    type: 'string',
-                    description: 'Optional airport type filter'
-                },
-                continent: {
-                    type: 'string',
-                    description: 'Optional continent code filter'
-                }
-            },
+            properties: { ...FILTER_PROPERTIES },
             required: [] as string[]
         }
     },
@@ -466,13 +461,15 @@ const toolDefinitions: ToolDefinition[] = [
     },
     {
         name: 'search',
-        description: 'Ranked airport search across codes, cities, and names. Best general-purpose lookup when the user gives a city ("New York", "London"), a metro code ("NYC", "LON"), an airport name ("Heathrow"), or a code. Accent-insensitive and typo-tolerant; major airports with scheduled service rank first. Pass limit/scheduledOnly/country_code as the second (options) argument.',
+        description: 'Ranked airport search across codes, cities, and names. Best general-purpose lookup when the user gives a city ("New York", "London"), a metro code ("NYC", "LON"), an airport name ("Heathrow"), or a code. Accent-insensitive and typo-tolerant; major airports with scheduled service rank first. Optional limit, scheduledOnly, types, country_code and fuzzy.',
         parameters: {
             type: 'object',
             properties: {
                 query: {
                     type: 'string',
-                    description: 'Search text, 2-100 characters (e.g., "new york", "LON", "heathrow", "Zürich")'
+                    description: 'Search text, 2-100 characters (e.g., "new york", "LON", "heathrow", "Zürich")',
+                    minLength: 2,
+                    maxLength: 100
                 },
                 limit: {
                     type: 'integer',
@@ -488,6 +485,17 @@ const toolDefinitions: ToolDefinition[] = [
                     type: 'string',
                     description: 'Optional 2-letter ISO country code filter (e.g., "US")',
                     pattern: '^[A-Za-z]{2}$'
+                },
+                types: {
+                    type: 'array',
+                    description: 'Optional airport types to restrict to (e.g., ["large_airport", "medium_airport"])',
+                    items: { type: 'string', enum: AIRPORT_TYPES },
+                    minItems: 1,
+                    maxItems: 6
+                },
+                fuzzy: {
+                    type: 'boolean',
+                    description: 'Allow typo-tolerant matching (default true)'
                 }
             },
             required: ['query']
@@ -501,7 +509,9 @@ const toolDefinitions: ToolDefinition[] = [
             properties: {
                 city: {
                     type: 'string',
-                    description: 'City name (e.g., "London", "São Paulo", "Tokyo")'
+                    description: 'City name (e.g., "London", "São Paulo", "Tokyo")',
+                    minLength: 1,
+                    maxLength: 100
                 }
             },
             required: ['city']

@@ -1,0 +1,89 @@
+/**
+ * Runtime check of tool arguments against the JSON Schemas in `./tools`, so
+ * `executeTool` can be handed LLM-generated calls directly. Covers the keywords the
+ * schemas use: type, required, additionalProperties: false, enum, minimum, maximum,
+ * minLength, maxLength, pattern, items, minItems, maxItems.
+ */
+import type { ToolDefinition, ToolProperty } from './tools';
+
+/** Longest string accepted for any argument, whatever its schema says. */
+const MAX_STRING_LENGTH = 1000;
+
+const patternCache = new Map<string, RegExp>();
+function compiled(pattern: string): RegExp {
+    let re = patternCache.get(pattern);
+    if (!re) {
+        re = new RegExp(pattern);
+        patternCache.set(pattern, re);
+    }
+    return re;
+}
+
+function describe(value: unknown): string {
+    if (value === null) return 'null';
+    if (Array.isArray(value)) return 'array';
+    return typeof value;
+}
+
+function checkScalar(path: string, value: unknown, schema: Pick<ToolProperty, 'type' | 'enum' | 'pattern' | 'minimum' | 'maximum' | 'minLength' | 'maxLength'>): string | null {
+    switch (schema.type) {
+        case 'string':
+            if (typeof value !== 'string') return `${path} must be a string, got ${describe(value)}`;
+            if (value.length > MAX_STRING_LENGTH) return `${path} is longer than ${MAX_STRING_LENGTH} characters`;
+            if (schema.minLength !== undefined && value.length < schema.minLength) return `${path} must have at least ${schema.minLength} characters`;
+            if (schema.maxLength !== undefined && value.length > schema.maxLength) return `${path} must have at most ${schema.maxLength} characters`;
+            if (schema.pattern !== undefined && !compiled(schema.pattern).test(value)) return `${path} does not match ${schema.pattern}`;
+            break;
+        case 'number':
+        case 'integer':
+            if (typeof value !== 'number' || !Number.isFinite(value)) return `${path} must be a finite number, got ${describe(value)}`;
+            if (schema.type === 'integer' && !Number.isInteger(value)) return `${path} must be an integer`;
+            if (schema.minimum !== undefined && value < schema.minimum) return `${path} must be >= ${schema.minimum}`;
+            if (schema.maximum !== undefined && value > schema.maximum) return `${path} must be <= ${schema.maximum}`;
+            break;
+        case 'boolean':
+            if (typeof value !== 'boolean') return `${path} must be a boolean, got ${describe(value)}`;
+            break;
+        default:
+            return `${path} has unsupported schema type ${schema.type}`;
+    }
+    if (schema.enum && !schema.enum.includes(value as string)) return `${path} must be one of ${schema.enum.join(', ')}`;
+    return null;
+}
+
+function checkProperty(name: string, value: unknown, schema: ToolProperty): string | null {
+    if (schema.type !== 'array') return checkScalar(name, value, schema);
+    if (!Array.isArray(value)) return `${name} must be an array, got ${describe(value)}`;
+    if (schema.minItems !== undefined && value.length < schema.minItems) return `${name} must have at least ${schema.minItems} item(s)`;
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) return `${name} must have at most ${schema.maxItems} item(s)`;
+    if (schema.items) {
+        for (let i = 0; i < value.length; i++) {
+            const problem = checkScalar(`${name}[${i}]`, value[i], schema.items);
+            if (problem) return problem;
+        }
+    }
+    return null;
+}
+
+/** Returns the problems with `args` for `tool` (empty when valid). */
+export function validateToolArgs(tool: ToolDefinition, args: unknown): string[] {
+    if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+        return [`arguments must be an object, got ${describe(args)}`];
+    }
+    const { properties, required, additionalProperties } = tool.parameters;
+    const problems: string[] = [];
+    const record = args as Record<string, unknown>;
+    for (const key of required) {
+        if (record[key] === undefined) problems.push(`${key} is required`);
+    }
+    for (const [key, value] of Object.entries(record)) {
+        if (value === undefined) continue;
+        if (!Object.prototype.hasOwnProperty.call(properties, key)) {
+            if (additionalProperties === false) problems.push(`unknown argument ${key}`);
+            continue;
+        }
+        const problem = checkProperty(key, value, properties[key]);
+        if (problem) problems.push(problem);
+    }
+    return problems;
+}

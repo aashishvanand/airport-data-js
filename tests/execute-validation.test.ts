@@ -1,0 +1,94 @@
+/**
+ * Audit 2026-11-16: executeTool dispatch, runtime argument validation, and filter
+ * validation. These run against the built library, like the other suites.
+ */
+const lib = require('../lib/index.js');
+const { airportTools } = require('../lib/tools.js');
+
+describe('executeTool dispatch', () => {
+    test.each(['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'])(
+        'inherited name %s is an unknown tool, not an Object.prototype member',
+        async (name) => {
+            await expect(lib.executeTool(name, {})).rejects.toThrow(/^Unknown tool/);
+        },
+    );
+
+    test('non-string names are rejected', async () => {
+        await expect(lib.executeTool(42 as any, {})).rejects.toThrow(/^Unknown tool/);
+        await expect(lib.executeTool(undefined as any)).rejects.toThrow(/^Unknown tool/);
+    });
+
+    test('every tool definition has a dispatcher and every dispatcher a definition', async () => {
+        const names: string[] = airportTools.map((t: { name: string }) => t.name);
+        const listed = await lib.executeTool('nope', {}).catch((e: Error) => e.message);
+        const available = String(listed).split('Available tools: ')[1].split(', ');
+        expect([...available].sort()).toEqual([...names].sort());
+    });
+});
+
+describe('executeTool argument validation', () => {
+    test.each([
+        ['getAirportByIata', {}, /iataCode is required/],
+        ['getAirportByIata', { iataCode: 123 }, /iataCode must be a string, got number/],
+        ['getAirportByIata', { iataCode: 'LHR', extra: 1 }, /unknown argument extra/],
+        ['getAirportByIata', { iataCode: 'LHRX' }, /does not match/],
+        ['findNearbyAirports', { lat: 'x', lon: 0 }, /lat must be a finite number/],
+        ['findNearbyAirports', { lat: 91, lon: 0 }, /lat must be <= 90/],
+        ['findNearbyAirports', { lat: NaN, lon: 0 }, /finite number/],
+        ['search', { query: 'lo', limit: 1.5 }, /limit must be an integer/],
+        ['search', { query: 'x' }, /at least 2 characters/],
+        ['search', { query: 'london', types: ['airfield'] }, /types\[0\] must be one of/],
+        ['search', { query: 'london', types: 'large_airport' }, /types must be an array/],
+        ['getMultipleAirports', { codes: [] }, /at least 1 item/],
+        ['findAirports', { continent: 'XX' }, /continent must be one of/],
+        ['findAirports', { city: 'London' }, /unknown argument city/],
+        ['getAirportsByCity', { city: 'x'.repeat(101) }, /at most 100 characters/],
+        ['getAirportsByCity', { city: 'x'.repeat(5000) }, /longer than 1000/],
+    ])('%s %j is rejected', async (name, args, message) => {
+        await expect(lib.executeTool(name, args)).rejects.toThrow(message);
+    });
+
+    test.each([null, [], 'LHR'])('non-object arguments %j are rejected or treated as empty', async (args) => {
+        if (args === null) {
+            await expect(lib.executeTool('getAirportCount', null)).resolves.toBeGreaterThan(1000);
+        } else {
+            await expect(lib.executeTool('getAirportCount', args as any)).rejects.toThrow(/arguments must be an object/);
+        }
+    });
+
+    test('options now in the schema work: search types and fuzzy, filters for nearest and count', async () => {
+        const results = await lib.executeTool('search', { query: 'london', types: ['large_airport'], fuzzy: false });
+        expect(results.length).toBeGreaterThan(0);
+        expect(results.every((r: { type: string }) => r.type === 'large_airport')).toBe(true);
+        const nearest = await lib.executeTool('findNearestAirport', {
+            lat: 51.47, lon: -0.45, has_scheduled_service: true, min_runway_ft: 10000,
+        });
+        expect(nearest.iata).toBe('LHR');
+        const count = await lib.executeTool('getAirportCount', { country_code: 'gb', type: 'large_airport' });
+        expect(count).toBeGreaterThan(0);
+        const nyc = await lib.executeTool('findAirports', { city_code: 'NYC' });
+        expect(nyc.map((a: { iata: string }) => a.iata)).toEqual(expect.arrayContaining(['JFK', 'LGA', 'EWR']));
+    });
+});
+
+describe('filter objects are validated before use', () => {
+    test.each([[[]], [null], ['GB'], [42]])('getAirportCount(%j) throws a clear error', async (filters) => {
+        await expect(lib.getAirportCount(filters)).rejects.toThrow('Invalid filters');
+    });
+
+    test.each([[[]], [null], ['GB']])('findNearestAirport(lat, lon, %j) throws a clear error', async (filters) => {
+        await expect(lib.findNearestAirport(51.47, -0.45, filters)).rejects.toThrow('Invalid filters');
+    });
+
+    test('filters with only undefined values behave like no filters', async () => {
+        const total = await lib.getAirportCount();
+        expect(await lib.getAirportCount({ type: undefined })).toBe(total);
+        const plain = await lib.findNearestAirport(51.47, -0.45);
+        expect((await lib.findNearestAirport(51.47, -0.45, { type: undefined })).iata).toBe(plain.iata);
+    });
+
+    test('getAirportsByCity caps the length', async () => {
+        await expect(lib.getAirportsByCity('a'.repeat(101))).rejects.toThrow('at most 100 characters');
+        expect((await lib.getAirportsByCity('London')).length).toBeGreaterThan(0);
+    });
+});
