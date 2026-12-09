@@ -56,6 +56,18 @@ describe('executeTool argument validation', () => {
         await expect(lib.executeTool('getAirportCount', { continent: 'xx' })).rejects.toThrow(/continent must be one of/);
     });
 
+    test('values are passed on in the normalized form that was checked', async () => {
+        const byRunway = await lib.getLargestAirportsByContinent('EU', 3, 'runway');
+        expect(await lib.executeTool('getLargestAirportsByContinent', { continentCode: 'EU', limit: 3, sortBy: ' runway ' }))
+            .toEqual(byRunway);
+        const large = await lib.getAirportsByType('large_airport', 5);
+        expect(large.length).toBeGreaterThan(0);
+        expect(await lib.executeTool('getAirportsByType', { type: ' large_airport ', limit: 5 })).toEqual(large);
+        expect(await lib.executeTool('getAirportsByType', { type: 'Large_Airport', limit: 5 })).toEqual(large);
+        const lhr = await lib.executeTool('search', { query: 'heathrow', types: [' Large_Airport '], country_code: ' gb ' }) as { iata: string }[];
+        expect(lhr.some(a => a.iata === 'LHR')).toBe(true);
+    });
+
     test('inherited argument values are checked too', async () => {
         const args = Object.create({ continent: 'XX' });
         await expect(lib.executeTool('getAirportCount', args)).rejects.toThrow(/continent must be one of/);

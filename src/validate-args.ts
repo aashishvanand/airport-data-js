@@ -22,7 +22,8 @@ function compiled(pattern: string): RegExp {
 /**
  * The value as the API will use it: codes are trimmed (their patterns already allow
  * either case), continents trimmed and upper-cased, airport types trimmed and
- * lower-cased, as `core` normalizes them. Only used for the pattern and enum checks.
+ * lower-cased. Used for the pattern and enum checks, and by `canonicalToolArgs` so
+ * dispatch receives exactly the value that was checked.
  */
 function normalized(name: string, value: string): string {
     if (name === 'continent' || name === 'continentCode') return value.trim().toUpperCase();
@@ -98,4 +99,30 @@ export function validateToolArgs(tool: ToolDefinition, args: unknown): string[] 
         if (problem) problems.push(problem);
     }
     return problems;
+}
+
+/** Whether the check compares this schema's values in normalized form. */
+function isNormalized(schema: Pick<ToolProperty, 'type' | 'enum' | 'pattern'>): boolean {
+    return schema.type === 'string' && (schema.enum !== undefined || schema.pattern !== undefined);
+}
+
+/**
+ * A copy of `args` (already validated) in which every declared value that was checked
+ * in normalized form (enum and pattern strings, and arrays of them) is replaced by
+ * that normalized form, so `core` gets the value the check accepted (e.g. `' runway '`
+ * becomes `'runway'`). Other values, undeclared arguments included, are kept as given.
+ */
+export function canonicalToolArgs(tool: ToolDefinition, args: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = Object.assign(Object.create(Object.getPrototypeOf(args)), args);
+    const { properties } = tool.parameters;
+    for (const key of Object.keys(properties)) {
+        const value = args[key];
+        const schema = properties[key];
+        if (typeof value === 'string' && isNormalized(schema)) {
+            out[key] = normalized(key, value);
+        } else if (Array.isArray(value) && schema.items && isNormalized(schema.items)) {
+            out[key] = value.map(item => (typeof item === 'string' ? normalized(key, item) : item));
+        }
+    }
+    return out;
 }
