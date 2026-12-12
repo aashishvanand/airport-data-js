@@ -2265,7 +2265,7 @@ export async function findNearestAirport(lat: number, lon: number, filters: Airp
             const aboveDelta = above < geo.length ? geo[above].lat - lat : Infinity;
             const delta = Math.min(belowDelta, aboveDelta);
             // No point beyond this latitude band can be closer than the current best.
-            if (delta * EARTH_RADIUS_KM * DEG_TO_RAD > minDistance) break;
+            if (delta * EARTH_RADIUS_KM * DEG_TO_RAD > minDistance + 1e-9) break;
 
             const g = belowDelta <= aboveDelta ? geo[below--] : geo[above++];
             const distance = haversineDistance(lat, lon, g.lat, g.lon);
