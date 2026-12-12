@@ -2246,14 +2246,33 @@ export async function findNearestAirport(lat: number, lon: number, filters: Airp
         });
     } else {
         const data = getData();
-        const geo = getGeoData();
+        const geo = getGeoByLatitude();
 
-        for (let i = 0; i < geo.length; i++) {
-            const g = geo[i];
+        let low = 0;
+        let high = geo.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (geo[mid].lat < lat) low = mid + 1;
+            else high = mid;
+        }
+
+        let below = low - 1;
+        let above = low;
+        let nearestIndex = Infinity;
+
+        while (below >= 0 || above < geo.length) {
+            const belowDelta = below >= 0 ? lat - geo[below].lat : Infinity;
+            const aboveDelta = above < geo.length ? geo[above].lat - lat : Infinity;
+            const delta = Math.min(belowDelta, aboveDelta);
+            // No point beyond this latitude band can be closer than the current best.
+            if (delta * EARTH_RADIUS_KM * DEG_TO_RAD > minDistance) break;
+
+            const g = belowDelta <= aboveDelta ? geo[below--] : geo[above++];
             const distance = haversineDistance(lat, lon, g.lat, g.lon);
 
-            if (distance < minDistance) {
+            if (distance < minDistance || (distance === minDistance && g.index < nearestIndex)) {
                 minDistance = distance;
+                nearestIndex = g.index;
                 nearest = { ...data[g.index], distance: Math.round(distance * 100) / 100 };
             }
         }

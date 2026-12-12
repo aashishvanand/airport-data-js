@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`executeTool` only dispatches its own tools.** `executeTool('constructor', {})`, `'toString'`, `'__proto__'` and other inherited names used to resolve to `Object.prototype` members; they now throw `Unknown tool`.
 - **`executeTool` validates arguments at runtime** against the tool's JSON Schema before calling the library: required fields, types (finite numbers, integers), enums, ranges, string length, patterns, and array items and sizes. Errors read `Invalid arguments for <tool>: …`. Arguments the schema doesn't declare are not checked and behave as before (e.g. `findAirports({city: 'London'})` still works). Declared arguments that are out of range now fail instead of being passed on: for example a 1-character `search` query, `limit: 1.5`, `lat: 91`, or an unknown `type` or `continent`.
 
+### 🚀 Performance
+
+- **`findNearestAirport` reuses the latitude-sorted index** built for nearby searches instead of scanning every airport when no filters are given. Results are unchanged; airports outside the latitude band around the best match so far are skipped. The benchmark script now measures nearest-airport lookups so dataset growth stays visible.
+
 ### 🐛 Fixes
 
 - **Tool schemas match the API better:** `search` now lists `types` and `fuzzy`. `findAirports`, `findNearestAirport` and `getAirportCount` share one filter set (`country_code`, `continent`, `type`, `has_scheduled_service`, `min_runway_ft`, `time`, `city_code`).
