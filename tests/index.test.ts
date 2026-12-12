@@ -25,6 +25,15 @@ const {
     isAirportOperational
 } = require('../lib/index.js');
 
+function haversine(lat1: number, lon1: number, lat2: number, lon2: number): number {
+    const toRad = (deg: number) => deg * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2
+        + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 describe('Airport Data Library (Live Data)', () => {
 
     // ========================================================================
@@ -356,6 +365,41 @@ describe('Airport Data Library (Live Data)', () => {
             expect(nearest).toHaveProperty('distance');
             expect(nearest.type).toBe('large_airport');
             expect(nearest.country_code).toBe('US');
+        });
+
+        test('should match a brute-force search around the globe', async () => {
+            const airports: Airport[] = await findAirports({});
+            const points = [
+                [1.35019, 103.994003],
+                [51.5074, -0.1278],
+                [40.7128, -74.0060],
+                [0, -140],
+                [89, 0],
+                [-89, 0],
+                [-17.7, 178],
+                // SDB/FALW and FASD are co-located, so the latitude walk must reach
+                // both before the dataset-order tie-break picks the winner.
+                [-33.075, 18]
+            ];
+
+            for (const [lat, lon] of points) {
+                let expected: Airport | null = null;
+                let minDistance = Infinity;
+
+                for (const airport of airports) {
+                    if (typeof airport.latitude !== 'number' || typeof airport.longitude !== 'number') continue;
+                    const distance = haversine(lat, lon, airport.latitude, airport.longitude);
+                    if (distance < minDistance) {
+                        minDistance = distance;
+                        expected = airport;
+                    }
+                }
+
+                const actual = await findNearestAirport(lat, lon);
+                expect(actual?.iata).toBe(expected?.iata);
+                expect(actual?.icao).toBe(expected?.icao);
+                expect(actual?.distance).toBe(Math.round(minDistance * 100) / 100);
+            }
         });
     });
 

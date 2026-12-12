@@ -7,9 +7,12 @@
  * Usage: npx tsx scripts/benchmark.ts
  */
 
-import type { getAirportByIata as GetAirportByIata } from '../src/index';
+import type { getAirportByIata as GetAirportByIata, findNearestAirport as FindNearestAirport } from '../src/index';
 
-const { getAirportByIata }: { getAirportByIata: typeof GetAirportByIata } = require('../dist/airport-data.min.js');
+const { getAirportByIata, findNearestAirport }: {
+    getAirportByIata: typeof GetAirportByIata;
+    findNearestAirport: typeof FindNearestAirport;
+} = require('../dist/airport-data.min.js');
 
 console.log('--- Starting Benchmark ---');
 
@@ -34,9 +37,27 @@ try {
         Promise.all(promises).then(() => {
             console.timeEnd(`Indexed Search (${searchCount} iterations)`);
 
-            // 3. Measure Memory Usage
-            const used = process.memoryUsage().heapUsed / 1024 / 1024;
-            console.log(`Memory Usage: ${Math.round(used * 100) / 100} MB`);
+            // 3. Measure findNearestAirport (latitude-sorted index with distance pruning)
+            const nearestCount = 1000;
+            const nearestPoints = [
+                [1.35019, 103.994003], [51.5074, -0.1278], [40.7128, -74.006],
+                [0, -140], [89, 0], [-89, 0], [-17.7, 178]
+            ];
+
+            console.time(`findNearestAirport (${nearestCount} iterations)`);
+            const nearestPromises = [];
+            for (let i = 0; i < nearestCount; i++) {
+                const [lat, lon] = nearestPoints[i % nearestPoints.length];
+                nearestPromises.push(findNearestAirport(lat, lon));
+            }
+
+            Promise.all(nearestPromises).then(() => {
+                console.timeEnd(`findNearestAirport (${nearestCount} iterations)`);
+
+                // 4. Measure Memory Usage
+                const used = process.memoryUsage().heapUsed / 1024 / 1024;
+                console.log(`Memory Usage: ${Math.round(used * 100) / 100} MB`);
+            });
         });
     });
 
