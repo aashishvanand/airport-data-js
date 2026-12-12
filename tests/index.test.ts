@@ -376,7 +376,10 @@ describe('Airport Data Library (Live Data)', () => {
                 [0, -140],
                 [89, 0],
                 [-89, 0],
-                [-17.7, 178]
+                [-17.7, 178],
+                // SDB/FALW and FASD are co-located, so the latitude walk must reach
+                // both before the dataset-order tie-break picks the winner.
+                [-33.075, 18]
             ];
 
             for (const [lat, lon] of points) {
