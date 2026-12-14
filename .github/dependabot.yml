@@ -2,15 +2,8 @@ version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "03:00"
-      timezone: "Asia/Singapore"
-        open-pull-requests-limit: 3
-        commit-message:
-          prefix: "chore(deps)"
-        groups:
-          codeql-action:
-            patterns:
-              - "github/codeql-action*"
+    schedule: {interval: "weekly", day: "monday", time: "03:00", timezone: "Asia/Singapore"}
+    cooldown: {default-days: 7}
+    open-pull-requests-limit: 3
+    commit-message: {prefix: "chore(deps)"}
+    groups: {codeql-action: {patterns: ["github/codeql-action*"]}, github-actions: {patterns: ["*"], exclude-patterns: ["github/codeql-action*"]}}
