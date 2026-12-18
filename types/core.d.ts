@@ -258,6 +258,15 @@ export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
     timeStyle?: 'full' | 'long' | 'medium' | 'short';
 }
 /**
+ * Loads the airport rows at startup or during idle time. The first call
+ * decompresses the data synchronously. Lookup indexes remain lazy.
+ * Repeated calls reuse the same rows.
+ */
+export declare function preload(): Promise<void>;
+export { preload as warmUp };
+/** Returns whether this entry point has loaded its rows, without loading them. */
+export declare function isDataLoaded(): boolean;
+/**
  * Finds airports by their 3-letter IATA code.
  *
  * @param iataCode - The IATA code of the airport (e.g., 'LHR').
