@@ -967,6 +967,26 @@ function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
 }
 
 // ============================================================================
+// Dataset Loading
+// ============================================================================
+
+/**
+ * Loads the airport rows at startup or during idle time. The first call
+ * decompresses the data synchronously. Lookup indexes remain lazy.
+ * Repeated calls reuse the same rows.
+ */
+export async function preload(): Promise<void> {
+    getData();
+}
+
+export { preload as warmUp };
+
+/** Returns whether this entry point has loaded its rows, without loading them. */
+export function isDataLoaded(): boolean {
+    return airportsData !== null;
+}
+
+// ============================================================================
 // Core Search Functions
 // ============================================================================
 
