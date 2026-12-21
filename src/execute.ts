@@ -30,6 +30,8 @@ function pickFilters(args: Args): Record<string, unknown> {
 const TOOL_DISPATCH: Record<string, (args: Args) => unknown> = {
     getAirportByIata: args => api.getAirportByIata(args.iataCode as string),
     getAirportByIcao: args => api.getAirportByIcao(args.icaoCode as string),
+    getAirportByFaaCode: args => api.getAirportByFaaCode(args.faaCode as string),
+    getAirportByAnyCode: args => api.getAirportByAnyCode(args.code as string),
     getAirportByCountryCode: args => api.getAirportByCountryCode(args.countryCode as string),
     getAirportByContinent: args => api.getAirportByContinent(args.continentCode as string),
     searchByName: args => api.searchByName(args.query as string),

@@ -127,6 +127,36 @@ const toolDefinitions: ToolDefinition[] = [
         }
     },
     {
+        name: 'getAirportByFaaCode',
+        description: 'Look up a US airport by its 3-character FAA location identifier (e.g., "80F", "U07", "L08"). Returns full airport details.',
+        parameters: {
+            type: 'object',
+            properties: {
+                faaCode: {
+                    type: 'string',
+                    description: '3-character alphanumeric FAA location identifier (e.g., "80F", "U07")',
+                    pattern: '^[A-Za-z0-9]{3}$'
+                }
+            },
+            required: ['faaCode']
+        }
+    },
+    {
+        name: 'getAirportByAnyCode',
+        description: 'Look up an airport by IATA, ICAO, or FAA code. Precedence: 4-character codes match ICAO; 3-character codes check IATA first (letters only), then FAA location identifier.',
+        parameters: {
+            type: 'object',
+            properties: {
+                code: {
+                    type: 'string',
+                    description: '3-character IATA/FAA code or 4-character ICAO code (e.g., "LHR", "EGLL", "80F")',
+                    pattern: '^[A-Za-z0-9]{3,4}$'
+                }
+            },
+            required: ['code']
+        }
+    },
+    {
         name: 'getAirportByCountryCode',
         description: 'Get all airports in a country by its ISO 3166-1 alpha-2 code (e.g., "US" for United States, "GB" for United Kingdom, "SG" for Singapore).',
         parameters: {

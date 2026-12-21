@@ -542,6 +542,25 @@ describe('Input validation and edge cases', () => {
         expect((await lib.getLocalTime('CMN', '2026-12-01T12:00:00Z')).isDst).toBe(false);
     });
 
+    test('getAirportByFaaCode and getAirportByAnyCode resolve IATA, ICAO, and FAA codes (#258)', async () => {
+        const [ate] = await lib.getAirportByFaaCode(' 80f ');
+        expect(ate.iata).toBe('ATE');
+        expect(ate.faa_code).toBe('80F');
+        await expect(lib.getAirportByFaaCode('BAD1')).rejects.toThrow('Invalid FAA code format');
+        await expect(lib.getAirportByFaaCode('ZZ9')).rejects.toThrow('No data found for FAA code: ZZ9');
+
+        expect((await lib.getAirportByAnyCode('lhr'))[0].icao).toBe('EGLL');
+        expect((await lib.getAirportByAnyCode(' egll '))[0].iata).toBe('LHR');
+        expect((await lib.getAirportByAnyCode('80F'))[0].iata).toBe('ATE');
+        await expect(lib.getAirportByAnyCode('AB')).rejects.toThrow('Invalid airport code format');
+        await expect(lib.getAirportByAnyCode('QQ99')).rejects.toThrow('No data found for airport code: QQ99');
+
+        const viaToolFaa = await lib.executeTool('getAirportByFaaCode', { faaCode: '80f' });
+        expect(viaToolFaa[0].iata).toBe('ATE');
+        const viaToolAny = await lib.executeTool('getAirportByAnyCode', { code: '80f' });
+        expect(viaToolAny[0].iata).toBe('ATE');
+    });
+
     test('code lookups accept lowercase and padded input', async () => {
         expect((await lib.getAirportByIata('lhr'))[0].icao).toBe('EGLL');
         expect((await lib.getAirportByIata(' LHR '))[0].iata).toBe('LHR');
