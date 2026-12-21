@@ -542,6 +542,21 @@ describe('Input validation and edge cases', () => {
         expect((await lib.getLocalTime('CMN', '2026-12-01T12:00:00Z')).isDst).toBe(false);
     });
 
+    test('Dutch rail/bus stations no longer carry foreign ICAO codes or elevations (#270)', async () => {
+        const codes = ['QAR', 'QNQ', 'QPT', 'QYC', 'QYE', 'QYH', 'QYI', 'QYL', 'QYM', 'QYP', 'QYT', 'QYV', 'QYZ'];
+        for (const code of codes) {
+            const [record] = await lib.getAirportByIata(code);
+            expect(record.country_code).toBe('NL');
+            expect(record.icao).toBe('');
+            expect(record.elevation_ft).toBeNull();
+            expect(record.radarbox_url).toBe('');
+            expect(record.flightaware_url).toBe('');
+        }
+        await expect(lib.getAirportByIcao('LSZL')).rejects.toThrow('No data found for ICAO code: LSZL');
+        const nlStats = await lib.getAirportStatsByCountry('NL');
+        expect(nlStats.averageElevation).toBeLessThan(200);
+    });
+
     test('code lookups accept lowercase and padded input', async () => {
         expect((await lib.getAirportByIata('lhr'))[0].icao).toBe('EGLL');
         expect((await lib.getAirportByIata(' LHR '))[0].iata).toBe('LHR');
