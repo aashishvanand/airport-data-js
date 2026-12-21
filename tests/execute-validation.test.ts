@@ -24,6 +24,16 @@ describe('executeTool dispatch', () => {
         const available = String(listed).split('Available tools: ')[1].split(', ');
         expect([...available].sort()).toEqual([...names].sort());
     });
+
+    test('executeTool preserves inferred result types for known tool literals (#256)', async () => {
+        const typedLib: typeof import('../src/index') = lib;
+        const lhr = await typedLib.executeTool('getAirportByIata', { iataCode: 'LHR' });
+        expect(lhr[0].iata).toBe('LHR');
+        const count: number = await typedLib.executeTool('getAirportCount');
+        expect(count).toBeGreaterThan(1000);
+        const distance: number | null = await typedLib.executeTool('calculateDistance', { code1: 'LHR', code2: 'JFK' });
+        expect(distance).toBeGreaterThan(5000);
+    });
 });
 
 describe('executeTool argument validation', () => {

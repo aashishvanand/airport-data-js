@@ -5,4 +5,4 @@
  * fields. `getAirportLinks` therefore returns an object with every link undefined.
  */
 export * from './core';
-export { executeTool } from './execute';
+export { executeTool, type ToolArgsMap, type ToolName, type ToolResultMap } from './execute';
