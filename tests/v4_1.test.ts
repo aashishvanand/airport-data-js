@@ -542,6 +542,30 @@ describe('Input validation and edge cases', () => {
         expect((await lib.getLocalTime('CMN', '2026-12-01T12:00:00Z')).isDst).toBe(false);
     });
 
+    test('getDatasetInfo exposes metadata, hash, versions, and counts (#257)', async () => {
+        const info = await lib.getDatasetInfo();
+        const total = await lib.getAirportCount();
+        expect(info.variant).toBe('full');
+        expect(info.schemaVersion).toBe(1);
+        expect(info.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(Number.isNaN(Date.parse(info.generatedAt))).toBe(false);
+        expect(info.sources.length).toBeGreaterThanOrEqual(2);
+        expect(info.tzDataVersion).toBeTruthy();
+        expect(info.counts.total).toBe(total);
+        expect(info.counts.withIata).toBeGreaterThan(0);
+        expect(info.counts.withIcao).toBeGreaterThan(0);
+        expect(info.counts.withFaaCode).toBeGreaterThan(0);
+        // Returned sources array is a fresh copy.
+        info.sources.push('mutated');
+        expect((await lib.getDatasetInfo()).sources).not.toContain('mutated');
+
+        const lite = require('../lib/lite.js');
+        const liteInfo = await lite.getDatasetInfo();
+        expect(liteInfo.variant).toBe('lite');
+        expect(liteInfo.counts.total).toBeLessThan(info.counts.total);
+        expect(liteInfo.counts.withIata).toBe(liteInfo.counts.total);
+    });
+
     test('code lookups accept lowercase and padded input', async () => {
         expect((await lib.getAirportByIata('lhr'))[0].icao).toBe('EGLL');
         expect((await lib.getAirportByIata(' LHR '))[0].iata).toBe('LHR');

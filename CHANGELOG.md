@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tool schemas match the API better:** `search` now lists `types` and `fuzzy`. `findAirports`, `findNearestAirport` and `getAirportCount` share one filter set (`country_code`, `continent`, `type`, `has_scheduled_service`, `min_runway_ft`, `time`, `city_code`).
 - **Filter objects are checked before use:** `getAirportCount([])`, `getAirportCount(null)` and `findNearestAirport(lat, lon, [])` throw `Invalid filters` instead of returning the total, ignoring the array, or a raw `TypeError`.
 - **`getAirportsByCity` rejects names over 100 characters.**
+- **Added `getDatasetInfo()`** ([#257](https://github.com/aashishvanand/airport-data-js/issues/257)), exposing generation timestamp, data sources, SHA-256 hash, schema version, timezone-data version, dataset variant (`full` / `lite`), and record counts. Payload metadata is embedded by `scripts/compress_json.ts` and retained after decompression.
 
 ## [4.1.2] - 2026-12-04
 
