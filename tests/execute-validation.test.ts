@@ -24,6 +24,28 @@ describe('executeTool dispatch', () => {
         const available = String(listed).split('Available tools: ')[1].split(', ');
         expect([...available].sort()).toEqual([...names].sort());
     });
+
+    test('single-source dispatch metadata matches schema properties and stays out of airportTools (#255)', () => {
+        const { toolDispatchSpecs } = require('../lib/tools.js');
+        expect(toolDispatchSpecs.map((s: { name: string }) => s.name)).toEqual(
+            airportTools.map((t: { name: string }) => t.name),
+        );
+        for (let i = 0; i < airportTools.length; i++) {
+            const tool = airportTools[i];
+            const spec = toolDispatchSpecs[i];
+            expect(tool).not.toHaveProperty('dispatch');
+            const props = new Set(Object.keys(tool.parameters.properties));
+            for (const mapping of spec.args) {
+                if (mapping.kind === 'arg') expect(props.has(mapping.key)).toBe(true);
+                if (mapping.kind === 'object') {
+                    for (const k of mapping.keys) expect(props.has(k)).toBe(true);
+                }
+                if (mapping.kind === 'restObject') {
+                    for (const k of mapping.exclude) expect(props.has(k)).toBe(true);
+                }
+            }
+        }
+    });
 });
 
 describe('executeTool argument validation', () => {

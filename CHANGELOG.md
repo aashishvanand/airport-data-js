@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tool schemas match the API better:** `search` now lists `types` and `fuzzy`. `findAirports`, `findNearestAirport` and `getAirportCount` share one filter set (`country_code`, `continent`, `type`, `has_scheduled_service`, `min_runway_ft`, `time`, `city_code`).
 - **Filter objects are checked before use:** `getAirportCount([])`, `getAirportCount(null)` and `findNearestAirport(lat, lon, [])` throw `Invalid filters` instead of returning the total, ignoring the array, or a raw `TypeError`.
 - **`getAirportsByCity` rejects names over 100 characters.**
+- **Tool schemas and `executeTool` dispatch metadata are generated from a single source (`TOOL_SPECS` in `src/tools.ts`)** ([#255](https://github.com/aashishvanand/airport-data-js/issues/255)), removing hand-written argument mapping in `src/execute.ts` and sharing `TOOL_FILTER_KEYS`. `airportTools` remains pure JSON Schema with no dispatch properties.
 
 ## [4.1.2] - 2026-12-04
 
