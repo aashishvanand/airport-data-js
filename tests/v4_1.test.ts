@@ -542,6 +542,37 @@ describe('Input validation and edge cases', () => {
         expect((await lib.getLocalTime('CMN', '2026-12-01T12:00:00Z')).isDst).toBe(false);
     });
 
+    test('findNearestAirports combines radiusKm, limit, and filters (#260)', async () => {
+        const defaultResults = await lib.findNearestAirports(51.47, -0.45);
+        expect(defaultResults).toHaveLength(10);
+        expect(defaultResults[0].iata).toBe('LHR');
+        for (let i = 1; i < defaultResults.length; i++) {
+            expect(defaultResults[i].distance).toBeGreaterThanOrEqual(defaultResults[i - 1].distance);
+        }
+
+        const filtered = await lib.findNearestAirports(51.5074, -0.1278, {
+            radiusKm: 150,
+            limit: 3,
+            type: 'large_airport',
+            has_scheduled_service: true,
+        });
+        expect(filtered.length).toBeGreaterThan(0);
+        expect(filtered.length).toBeLessThanOrEqual(3);
+        expect(filtered.every((a: { type: string; distance: number }) => a.type === 'large_airport' && a.distance <= 150)).toBe(true);
+
+        const withinRadius = await lib.findNearestAirports(51.47, -0.45, { radiusKm: 5 });
+        expect(withinRadius.length).toBeGreaterThan(0);
+        expect(withinRadius.every((a: { distance: number }) => a.distance <= 5)).toBe(true);
+
+        // Input validation
+        await expect(lib.findNearestAirports(91, 0)).rejects.toThrow('Invalid latitude');
+        await expect(lib.findNearestAirports(0, 181)).rejects.toThrow('Invalid longitude');
+        await expect(lib.findNearestAirports(0, 0, null)).rejects.toThrow('Invalid options');
+        await expect(lib.findNearestAirports(0, 0, [])).rejects.toThrow('Invalid options');
+        await expect(lib.findNearestAirports(0, 0, { radiusKm: 0 })).rejects.toThrow('Invalid radiusKm');
+        await expect(lib.findNearestAirports(0, 0, { limit: 1.5 })).rejects.toThrow('Invalid limit');
+    });
+
     test('code lookups accept lowercase and padded input', async () => {
         expect((await lib.getAirportByIata('lhr'))[0].icao).toBe('EGLL');
         expect((await lib.getAirportByIata(' LHR '))[0].iata).toBe('LHR');
