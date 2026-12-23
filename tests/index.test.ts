@@ -36,6 +36,26 @@ function haversine(lat1: number, lon1: number, lat2: number, lon2: number): numb
 
 describe('Airport Data Library (Live Data)', () => {
 
+    describe('Dataset loading', () => {
+        test('preloads rows before a lookup and accepts repeated calls', async () => {
+            // The other tests in this file use the full bundle, leaving lite cold.
+            const lite: typeof import('../types/lite') = require('../lib/lite.js');
+            expect(lite.isDataLoaded()).toBe(false);
+            await expect(lite.preload()).resolves.toBeUndefined();
+            expect(lite.isDataLoaded()).toBe(true);
+            await expect(lite.warmUp()).resolves.toBeUndefined();
+            const [airport] = await lite.getAirportByIata('LHR');
+            expect(airport.city).toBe('London');
+        });
+
+        test('also reports data loaded by a regular query', async () => {
+            const full: typeof import('../types/index') = require('../lib/index.js');
+            await full.getAirportCount();
+            expect(full.isDataLoaded()).toBe(true);
+            await expect(full.preload()).resolves.toBeUndefined();
+        });
+    });
+
     // ========================================================================
     // Core Search Functions
     // ========================================================================
