@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🆕 New Features
+
+- **Optional dataset preloading** ([#248](https://github.com/aashishvanand/airport-data-js/issues/248)). Call `preload()` or its alias `warmUp()` before the first query in the full or lite bundle. `isDataLoaded()` reports whether the rows are ready.
+
 ### 🔒 Security
 
 - **`executeTool` only dispatches its own tools.** `executeTool('constructor', {})`, `'toString'`, `'__proto__'` and other inherited names used to resolve to `Object.prototype` members; they now throw `Unknown tool`.
