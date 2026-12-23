@@ -377,6 +377,50 @@ describe('ESM entry points', () => {
     });
 });
 
+describe('Shared rows across builds (#250)', () => {
+    // A child process, so the module caches and globals start empty.
+    const run = (body: string): string => {
+        const { execFileSync } = require('node:child_process');
+        return execFileSync(process.execPath, ['--input-type=module', '-e', `
+            import { createRequire } from 'node:module';
+            const require = createRequire(process.cwd() + '/');
+            let parses = 0;
+            const parse = JSON.parse;
+            JSON.parse = (text, ...rest) => { if (text.length > 1e6) parses++; return parse(text, ...rest); };
+            const cjs = require('./lib/index.js');
+            const esm = await import(process.cwd() + '/lib/index.mjs');
+            ${body}
+        `], { encoding: 'utf8' }).trim();
+    };
+
+    test('CJS and ESM decompress the data once', () => {
+        expect(run(`
+            await cjs.getAirportByIata('LHR');
+            const before = esm.isDataLoaded();
+            const [lhr] = await esm.getAirportByIata('LHR');
+            console.log(parses, before, esm.isDataLoaded(), lhr.city);
+        `)).toBe('1 false true London');
+    });
+
+    test('results are copies, so one build cannot change what the other returns', () => {
+        expect(run(`
+            const [lhr] = await cjs.getAirportByIata('LHR');
+            lhr.city = 'Changed';
+            console.log((await esm.getAirportByIata('LHR'))[0].city);
+        `)).toBe('London');
+    });
+
+    test('full and lite datasets stay separate', () => {
+        expect(run(`
+            const lite = require('./lib/lite.js');
+            const [full, small] = [await cjs.getAirportCount(), await lite.getAirportCount()];
+            const [a] = await cjs.getAirportByIata('LHR');
+            const [b] = await lite.getAirportByIata('LHR');
+            console.log(parses, full > small, Boolean(a.wikipedia), b.wikipedia);
+        `)).toBe('2 true true undefined');
+    });
+});
+
 describe('Review fixes', () => {
     test('findNearbyAirports finds airports across the pole', async () => {
         // YLT (82.5, -62.3) is ~1388 km from (85, 117.72), on the other side of the North Pole
