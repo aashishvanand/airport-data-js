@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 🆕 New Features
 
 - **Optional dataset preloading** ([#248](https://github.com/aashishvanand/airport-data-js/issues/248)). Call `preload()` or its alias `warmUp()` before the first query in the full or lite bundle. `isDataLoaded()` reports whether the rows are ready.
+- **Added `getAirportByFaaCode()` and `getAirportByAnyCode()` with matching tool definitions** ([#258](https://github.com/aashishvanand/airport-data-js/issues/258)). `getAirportByAnyCode` documents lookup precedence: 4-character codes check ICAO; 3-character codes check IATA first (letters only), then FAA location identifier.
 
 ### 🔒 Security
 

@@ -286,6 +286,7 @@ export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
 let airportsData: Airport[] | null = null;
 let iataIndex: Map<string, Airport[]> | null = null;
 let icaoIndex: Map<string, Airport[]> | null = null;
+let faaIndex: Map<string, Airport[]> | null = null;
 let countryIndex: Map<string, Airport[]> | null = null;
 let continentIndex: Map<string, Airport[]> | null = null;
 let timezoneIndex: Map<string, Airport[]> | null = null;
@@ -478,6 +479,15 @@ function getIataIndex(): Map<string, Airport[]> {
 function getIcaoIndex(): Map<string, Airport[]> {
     if (!icaoIndex) icaoIndex = buildIndex(airport => airport.icao);
     return icaoIndex;
+}
+
+/**
+ * Builds and returns an index of airports by FAA location identifier.
+ * @private
+ */
+function getFaaIndex(): Map<string, Airport[]> {
+    if (!faaIndex) faaIndex = buildIndex(airport => airport.faa_code);
+    return faaIndex;
 }
 
 /**
@@ -1035,6 +1045,68 @@ export async function getAirportByIcao(icaoCode: string = ''): Promise<Airport[]
     const results = index.get(code) || [];
     if (results.length === 0) {
         throw new Error(`No data found for ICAO code: ${code}`);
+    }
+    return copyAirports(results);
+}
+
+/**
+ * Finds airports by their 3-character FAA location identifier.
+ *
+ * @param faaCode - The FAA location identifier (e.g., '80F').
+ * @returns Array of matching airport objects.
+ * @throws If the FAA code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [airport] = await getAirportByFaaCode('80F');
+ * console.log(airport.airport); // "Antlers Airport"
+ * ```
+ */
+export async function getAirportByFaaCode(faaCode: string = ''): Promise<Airport[]> {
+    const code = normalizeCode(faaCode);
+    validateRegex(code, /^[A-Z0-9]{3}$/, "Invalid FAA code format. Please provide a 3-character alphanumeric code, e.g., '80F'.");
+    const results = getFaaIndex().get(code) || [];
+    if (results.length === 0) {
+        throw new Error(`No data found for FAA code: ${code}`);
+    }
+    return copyAirports(results);
+}
+
+/**
+ * Finds airports by IATA, ICAO, or FAA location code.
+ *
+ * Lookup precedence:
+ * 1. 4-character alphanumeric codes are matched against ICAO codes.
+ * 2. 3-character codes are matched against IATA codes first (letters only),
+ *    then against FAA location identifiers.
+ *
+ * @param airportCode - A 3-character IATA/FAA code or 4-character ICAO code.
+ * @returns Array of matching airport objects.
+ * @throws If the code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [lhr] = await getAirportByAnyCode('LHR');  // IATA
+ * const [egll] = await getAirportByAnyCode('EGLL'); // ICAO
+ * const [antlers] = await getAirportByAnyCode('80F'); // FAA
+ * ```
+ */
+export async function getAirportByAnyCode(airportCode: string = ''): Promise<Airport[]> {
+    const code = normalizeCode(airportCode);
+    validateRegex(code, /^[A-Z0-9]{3,4}$/, "Invalid airport code format. Please provide a 3-character IATA/FAA code or 4-character ICAO code.");
+    let results: Airport[] = [];
+    if (code.length === 4) {
+        results = getIcaoIndex().get(code) || [];
+    } else {
+        if (/^[A-Z]{3}$/.test(code)) {
+            results = getIataIndex().get(code) || [];
+        }
+        if (results.length === 0) {
+            results = getFaaIndex().get(code) || [];
+        }
+    }
+    if (results.length === 0) {
+        throw new Error(`No data found for airport code: ${code}`);
     }
     return copyAirports(results);
 }
