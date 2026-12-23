@@ -449,6 +449,8 @@ export declare function getAutocompleteSuggestions(query?: string): Promise<Airp
  * city prefix > name prefix > name word prefix > substring > typo-tolerant match.
  * Within each tier, large airports with scheduled service rank first.
  * Matching is case- and accent-insensitive ("zurich" finds "Zürich").
+ * Names in other scripts work for major cities ("東京", "Москва") and for several hundred
+ * airports ("羽田空港"), without typo tolerance.
  *
  * @param query - Search text (2-100 characters): a code, a city, or part of a name.
  * @param options - Optional limit and filters.
@@ -470,7 +472,8 @@ export declare function search(query?: string, options?: SearchOptions): Promise
 /**
  * Finds airports serving a city. Case- and accent-insensitive exact match on the city name,
  * ordered with major scheduled-service airports first. Common former and alternative names
- * are recognized ("Bombay", "Bangalore", "Peking", "Athens", "Roma").
+ * are recognized ("Bombay", "Bangalore", "Peking", "Athens", "Roma"), as are the names of
+ * major cities in other scripts ("東京", "Москва", "دبي").
  *
  * Note that some airports list the municipality they sit in rather than the metro area they
  * serve (e.g., EWR is "Newark"). Use {@link getAirportsByCityCode} for metro-area lookups.

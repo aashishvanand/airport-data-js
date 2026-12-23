@@ -183,7 +183,7 @@ console.log(best.iata, best.matchType); // "LHR" "name"
 
 Options: `limit` (1-100, default 10), `scheduledOnly`, `types` (e.g. `['large_airport']`), `country_code`, `fuzzy` (default `true`).
 
-Queries are matched against Latin-script, ASCII-folded names, so accented and non-decomposing letters work (`Zürich`, `Tromsø`). Non-Latin queries (e.g. `東京`) are not transliterated and return no results.
+Queries are matched against ASCII-folded names, so accented and non-decomposing letters work (`Zürich`, `Tromsø`). Names in other scripts work too, for 160 major cities (`東京`, `Москва`, `دبي`) and the 346 airports with a local name in OurAirports (`羽田空港`, `Шереметьево`). They are matched without typo tolerance; an unknown name returns `[]`.
 
 #### `getAirportsByCity(city)`
 Airports whose city matches (case- and accent-insensitive), major airports first. Qualified municipalities match their base name ("Paris (Orly, Val-de-Marne)" matches "Paris").
@@ -612,7 +612,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full version history and release notes.
 
 This library builds and maintains its worldwide airport dataset from the following sources:
 
-- **[OurAirports](https://ourairports.com/data/)** — Primary source for ongoing refreshes of airport records, IATA/ICAO codes, coordinates, elevations, municipalities (`city`), country/continent data, runway lengths, and links. Refreshed via `scripts/refresh_ourairports.ts` from [`airports.csv`](https://davidmegginson.github.io/ourairports-data/airports.csv) and [`runways.csv`](https://davidmegginson.github.io/ourairports-data/runways.csv). OurAirports data is released to the **Public Domain** (no attribution required, though credited here).
+- **[OurAirports](https://ourairports.com/data/)** — Primary source for ongoing refreshes of airport records, IATA/ICAO codes, coordinates, elevations, municipalities (`city`), airport names in local scripts, country/continent data, runway lengths, and links. Refreshed via `scripts/refresh_ourairports.ts` from [`airports.csv`](https://davidmegginson.github.io/ourairports-data/airports.csv) and [`runways.csv`](https://davidmegginson.github.io/ourairports-data/runways.csv). OurAirports data is released to the **Public Domain** (no attribution required, though credited here).
 - **[SeatsAero](https://seats.aero)** — Used for `city_code` (IATA metropolitan/city code) enrichment via a local, non-committed snapshot (`data_source/seatsaero_new.json`) referenced by `scripts/refresh_ourairports.ts`. Check the upstream source's current terms and licensing before redistributing derived snapshots independently.
 - **Additional manual corrections and overrides** — Maintained directly in `data/airports.json` and the override tables in `scripts/refresh_ourairports.ts` and `scripts/elevation.ts` (see [CHANGELOG.md](CHANGELOG.md) for specific entries).
 
@@ -693,6 +693,7 @@ Scripts are plain TypeScript run directly via [`tsx`](https://github.com/private
 | `npm run build:esm` | Build only the ESM bundles (`lib/*.mjs`) |
 | `npm run build:payload` | Write the shared dataset modules (`lib/payload.full.js`, `lib/payload.lite.js`) |
 | `npm run refresh:data` | Diff against the latest OurAirports export (dry run; add `-- --write` to save, `-- --add FSH,BZJ` to force-add codes) |
+| `npm run refresh:local-names` | Update airport names in local scripts from the latest OurAirports export |
 | `npm run upgrade:https` | Probe `http://` links and upgrade hosts that support HTTPS (dry run; add `-- --write` to save) |
 | `npm run check:duplicates` | Validate the dataset: duplicate IATA/ICAO codes, coordinate ranges, continent/type enums, country code format, `scheduled_service`/`utc` types, plus a data-completeness report |
 | `npm run generate:json` | Regenerate `data/airports.json` from `data/airports.csv` |

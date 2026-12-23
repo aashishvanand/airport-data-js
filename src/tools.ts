@@ -542,7 +542,7 @@ const TOOL_SPECS: ToolSpec[] = [
     {
         name: 'search',
         dispatch: [{ kind: 'arg', key: 'query' }, { kind: 'object', keys: ['limit', 'scheduledOnly', 'types', 'country_code', 'fuzzy'] }],
-        description: 'Ranked airport search across codes, cities, and names. Best general-purpose lookup when the user gives a city ("New York", "London"), a metro code ("NYC", "LON"), an airport name ("Heathrow"), or a code. Accent-insensitive and typo-tolerant; major airports with scheduled service rank first. Optional limit, scheduledOnly, types, country_code and fuzzy.',
+        description: 'Ranked airport search across codes, cities, and names. Best general-purpose lookup when the user gives a city ("New York", "London"), a metro code ("NYC", "LON"), an airport name ("Heathrow"), or a code. Accent-insensitive and typo-tolerant; major airports with scheduled service rank first. Optional limit, scheduledOnly, types, country_code and fuzzy. City and airport names in other scripts also work (e.g., "東京", "Москва").',
         parameters: {
             type: 'object',
             properties: {
