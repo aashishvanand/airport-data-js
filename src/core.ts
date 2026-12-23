@@ -1235,9 +1235,13 @@ export async function searchByName(query: string = ''): Promise<Airport[]> {
     assertSearchable(query);
     if (hasLocalScript(query)) {
         const localQuery = normalizeLocal(query);
-        const names = localAirportNames();
-        const results = getData().filter(airport => names.get(airport.iata || airport.icao)?.some(name => name.includes(localQuery)));
-        if (results.length > 0) return copyAirports(results);
+        const results: Airport[] = [];
+        for (const [code, names] of localAirportNames()) {
+            const airport = names.some(name => name.includes(localQuery)) ? airportWithLocalNames(code) : undefined;
+            if (airport) results.push(airport);
+        }
+        const index = getAirportIndex();
+        if (results.length > 0) return copyAirports(results.sort((a, b) => index.get(a)! - index.get(b)!));
     }
     const normalizedQuery = normalizeText(query);
     if (normalizedQuery.length < 2) return [];
@@ -1455,6 +1459,11 @@ function airportsOfCity(code: string): Airport[] {
     return getCityCodeIndex().get(code) ?? getIataIndex().get(code) ?? [];
 }
 
+/** The airport for a code in {@link localAirportNames}, if this dataset has it (lite may not). @private */
+function airportWithLocalNames(code: string): Airport | undefined {
+    return (code.length === 3 ? getIataIndex() : getIcaoIndex()).get(code)?.[0];
+}
+
 /**
  * Ranked search for a query with non-Latin letters, against city and airport names in
  * their own scripts. Scores use the same tiers as {@link _search}. Every match is returned.
@@ -1487,8 +1496,8 @@ function _searchLocalNames(query: string, passes: (airport: Airport) => boolean)
 
     const keys = getSearchKeys();
     for (const [code, names] of localAirportNames()) {
-        const airport = (code.length === 3 ? getIataIndex() : getIcaoIndex()).get(code)?.[0];
-        if (!airport) continue; // not in the lite dataset
+        const airport = airportWithLocalNames(code);
+        if (!airport) continue;
         if (names.some(name => name.startsWith(q))) {
             add(airport, 6500, 'name');
         } else {
