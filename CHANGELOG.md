@@ -8,10 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🆕 New Features
+
+- **Optional dataset preloading** ([#248](https://github.com/aashishvanand/airport-data-js/issues/248)). Call `preload()` or its alias `warmUp()` before the first query in the full or lite bundle. `isDataLoaded()` reports whether the rows are ready.
+
 ### 🔒 Security
 
 - **`executeTool` only dispatches its own tools.** `executeTool('constructor', {})`, `'toString'`, `'__proto__'` and other inherited names used to resolve to `Object.prototype` members; they now throw `Unknown tool`.
 - **`executeTool` validates arguments at runtime** against the tool's JSON Schema before calling the library: required fields, types (finite numbers, integers), enums, ranges, string length, patterns, and array items and sizes. Errors read `Invalid arguments for <tool>: …`. Arguments the schema doesn't declare are not checked and behave as before (e.g. `findAirports({city: 'London'})` still works). Declared arguments that are out of range now fail instead of being passed on: for example a 1-character `search` query, `limit: 1.5`, `lat: 91`, or an unknown `type` or `continent`.
+- **OurAirports refresh script hardened** ([#244](https://github.com/aashishvanand/airport-data-js/issues/244)): `scripts/refresh_ourairports.ts` now caps downloaded response bytes (50 MiB), disables automatic redirects to reject non-HTTPS or unexpected-host redirects, validates and normalizes URLs with `new URL()` (rejecting credentials and control/whitespace characters), and checks anomaly thresholds for bulk record additions/removals, coordinate shifts, and URL host changes (override with `--allow-anomalies`).
 
 ### 🚀 Performance
 
@@ -23,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Filter objects are checked before use:** `getAirportCount([])`, `getAirportCount(null)` and `findNearestAirport(lat, lon, [])` throw `Invalid filters` instead of returning the total, ignoring the array, or a raw `TypeError`.
 - **`getAirportsByCity` rejects names over 100 characters.**
 - **Tool schemas and `executeTool` dispatch metadata are generated from a single source (`TOOL_SPECS` in `src/tools.ts`)** ([#255](https://github.com/aashishvanand/airport-data-js/issues/255)), removing hand-written argument mapping in `src/execute.ts` and sharing `TOOL_FILTER_KEYS`. `airportTools` remains pure JSON Schema with no dispatch properties.
+- **Cleared foreign ICAO codes, ICAO-derived tracker URLs, and bogus elevations on 13 Dutch rail/bus station records** (`QAR`, `QNQ`, `QPT`, `QYC`, `QYE`, `QYH`, `QYI`, `QYL`, `QYM`, `QYP`, `QYT`, `QYV`, `QYZ`) ([#270](https://github.com/aashishvanand/airport-data-js/issues/270)). Added country ICAO prefix validation (starting with `NL` → `EH` and an allow-list) to `scripts/check_duplicates.ts`.
+- **`getLocalTime().isDst` handles years when a zone's standard offset changes partway through** ([#240](https://github.com/aashishvanand/airport-data-js/issues/240)). Almaty (Jan–Feb 2024), Juba (Jan 2021), and São Tomé (2018) no longer report as DST, and Grand Turk (2018) correctly marks summer `-04:00` (EDT) as DST and winter `-05:00` (EST) / Jan–Mar `-04:00` (AST) as standard. Morocco's Ramadan shift remains DST and Moscow after October 2014 remains standard.
 
 ## [4.1.2] - 2026-12-04
 
