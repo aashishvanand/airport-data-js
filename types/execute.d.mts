@@ -50,6 +50,10 @@ export interface ToolArgsMap {
         code1: string;
         code2: string;
     };
+    distanceAndBearing: {
+        fromCode: string;
+        toCode: string;
+    };
     getAirportLinks: {
         code: string;
     };

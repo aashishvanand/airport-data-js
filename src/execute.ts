@@ -75,6 +75,7 @@ export interface ToolArgsMap {
     getAirportsByType: { type: string; limit?: number };
     getAutocompleteSuggestions: { query: string };
     calculateDistance: { code1: string; code2: string };
+    distanceAndBearing: { fromCode: string; toCode: string };
     getAirportLinks: { code: string };
     getAirportsByTimezone: { timezone: string };
     findAirports: api.AirportFilters;

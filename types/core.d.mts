@@ -1,3 +1,4 @@
+import { type GeoJSONFeature, type GeoJSONFeatureCollection, type GeoJSONLineString, type GeoJSONMultiLineString, type GeoJSONPoint } from './geojson.mjs';
 /**
  * Represents a single airport record from the database.
  *
@@ -187,6 +188,22 @@ export interface DistanceMatrix {
     /** Symmetric distance matrix: distances[codeA][codeB] = km (rounded) */
     distances: Record<string, Record<string, number>>;
 }
+/** Great-circle distance and direction between two airports, from {@link distanceAndBearing}. */
+export interface DistanceAndBearing {
+    /** Great-circle distance in kilometers, as in {@link calculateDistance}. */
+    distanceKm: number;
+    /** True bearing on departure, in degrees clockwise from north (0 up to 360). */
+    initialBearing: number;
+    /** True bearing on arrival, in degrees clockwise from north (0 up to 360). */
+    finalBearing: number;
+}
+/** An airport as a GeoJSON point. Its properties are the airport's fields without the coordinates. */
+export type AirportFeature<T extends Airport = Airport> = GeoJSONFeature<GeoJSONPoint, Omit<T, 'latitude' | 'longitude'>>;
+/** One leg of a route as a GeoJSON line. `from` and `to` are the codes as given, trimmed and uppercased. */
+export type RouteLegFeature = GeoJSONFeature<GeoJSONLineString | GeoJSONMultiLineString, {
+    from: string;
+    to: string;
+} & DistanceAndBearing>;
 /** Sort criteria for ranking airports */
 export type SortBy = 'runway' | 'elevation';
 /** Which field a {@link search} result matched on. */
@@ -427,6 +444,54 @@ export declare function getAirportsByType(type?: string, limit?: number): Promis
  * ```
  */
 export declare function calculateDistance(code1: string, code2: string): Promise<number | null>;
+/**
+ * Calculates the great-circle distance between two airports and the bearings along it.
+ * On a great circle the bearing changes on the way, so departure and arrival differ.
+ *
+ * @param fromCode - The IATA or ICAO code of the departure airport.
+ * @param toCode - The IATA or ICAO code of the arrival airport.
+ * @returns Distance and bearings (all 0 for the same airport), or null if an airport is not found.
+ *
+ * @example
+ * ```typescript
+ * const leg = await distanceAndBearing('LHR', 'JFK');
+ * console.log(Math.round(leg!.distanceKm));     // 5541
+ * console.log(Math.round(leg!.initialBearing)); // 288
+ * console.log(Math.round(leg!.finalBearing));   // 231
+ * ```
+ */
+export declare function distanceAndBearing(fromCode: string, toCode: string): Promise<DistanceAndBearing | null>;
+/**
+ * Converts airports, such as the results of any lookup, to a GeoJSON FeatureCollection of
+ * points. Extra fields on the results (`distance`, `score`) are kept as properties.
+ *
+ * @param airports - Airport objects. Nulls, as returned by {@link getMultipleAirports}, are skipped.
+ * @returns A FeatureCollection with one Point per airport.
+ * @throws If `airports` is not an array.
+ *
+ * @example
+ * ```typescript
+ * const geojson = airportsToGeoJSON(await getAirportsByCity('London'));
+ * L.geoJSON(geojson).addTo(map);
+ * ```
+ */
+export declare function airportsToGeoJSON<T extends Airport>(airports: ReadonlyArray<T | null>): GeoJSONFeatureCollection<AirportFeature<T>>;
+/**
+ * Builds a GeoJSON FeatureCollection for a route: one great-circle line per leg, then one
+ * point per airport. A leg that crosses the antimeridian is a MultiLineString cut at ±180°.
+ *
+ * @param codes - IATA or ICAO codes in travel order (2-100).
+ * @returns A FeatureCollection of leg lines followed by airport points.
+ * @throws If there are fewer than 2 or more than 100 codes, or any airport is not found.
+ *
+ * @example
+ * ```typescript
+ * const route = await getRouteGeoJSON(['LHR', 'SIN', 'SYD']);
+ * console.log(route.features.length);        // 5 (2 legs, 3 airports)
+ * console.log(route.features[0].properties); // { from: "LHR", to: "SIN", distanceKm: ..., ... }
+ * ```
+ */
+export declare function getRouteGeoJSON(codes?: string[]): Promise<GeoJSONFeatureCollection<RouteLegFeature | AirportFeature>>;
 /**
  * Provides autocomplete suggestions based on a partial query.
  * Matches IATA/ICAO codes, city names, city codes, and airport names, ranked like {@link search}

@@ -258,6 +258,29 @@ const distance = await calculateDistance('LHR', 'JFK');
 // Returns distance in kilometers (approximately 5540)
 ```
 
+#### `distanceAndBearing(fromCode, toCode)`
+Great-circle distance with the true bearing on departure and arrival. Returns `null` if either airport is unknown.
+
+```javascript
+const leg = await distanceAndBearing('LHR', 'JFK');
+// { distanceKm: 5540.7, initialBearing: 288, finalBearing: 231.4 } (rounded here)
+```
+
+#### `getRouteGeoJSON(codes)`
+Builds a GeoJSON FeatureCollection for a route of 2-100 airports: one great-circle line per leg, then one point per airport. Legs that cross the antimeridian are cut there, so maps draw them correctly.
+
+```javascript
+const route = await getRouteGeoJSON(['LHR', 'SIN', 'SYD']);
+L.geoJSON(route).addTo(map); // Leaflet; also works with Mapbox, MapLibre, deck.gl, geojson.io
+```
+
+#### `airportsToGeoJSON(airports)`
+Converts the airports returned by any lookup to a GeoJSON FeatureCollection of points. This one is synchronous.
+
+```javascript
+const points = airportsToGeoJSON(await findNearbyAirports(51.5074, -0.1278, 100));
+```
+
 ### Filtering Functions
 
 #### `getAirportByCountryCode(countryCode)`
