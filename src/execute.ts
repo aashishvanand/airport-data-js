@@ -7,6 +7,7 @@
  * `airport-data-js/tools`, so the tools bundle stays small.
  */
 
+import { ValidationError } from './errors';
 import * as api from './core';
 import {
     airportTools,
@@ -145,12 +146,12 @@ export async function executeTool(name: string, args: Args = {}): Promise<unknow
         : undefined;
     if (!schema || !mapping || typeof fn !== 'function') {
         const shown = typeof name === 'string' ? name.slice(0, 64) : String(typeof name);
-        throw new Error(`Unknown tool: ${shown}. Available tools: ${AVAILABLE_TOOLS.join(', ')}`);
+        throw new ValidationError(`Unknown tool: ${shown}. Available tools: ${AVAILABLE_TOOLS.join(', ')}`);
     }
     const given = args ?? {};
     const problems = validateToolArgs(schema, given);
     if (problems.length > 0) {
-        throw new Error(`Invalid arguments for ${name}: ${problems.join('; ')}`);
+        throw new ValidationError(`Invalid arguments for ${name}: ${problems.join('; ')}`);
     }
     // Hand core the values exactly as they were checked (trimmed, case-normalized),
     // so a value that passes the check cannot fail or match nothing downstream.
