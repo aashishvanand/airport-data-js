@@ -1,6 +1,7 @@
 /**
  * Dispatches the JSON Schema tool definitions from `airport-data-js/tools` to the
- * library functions, flattening the arguments the way the schemas describe them.
+ * library functions using the single-source dispatch metadata exported alongside
+ * `airportTools`, so schemas and argument mapping cannot drift.
  *
  * Lives in the main entry point (which has the dataset registered) rather than in
  * `airport-data-js/tools`, so the tools bundle stays small.
@@ -16,6 +17,12 @@ export interface ToolArgsMap {
     };
     getAirportByIcao: {
         icaoCode: string;
+    };
+    getAirportByFaaCode: {
+        faaCode: string;
+    };
+    getAirportByAnyCode: {
+        code: string;
     };
     getAirportByCountryCode: {
         countryCode: string;
@@ -105,36 +112,32 @@ export interface ToolArgsMap {
 /** Union of all known tool names. */
 export type ToolName = keyof ToolArgsMap;
 /** Resolved return type for every tool in `airportTools`, derived from `core`. */
-export interface ToolResultMap {
-    getAirportByIata: Awaited<ReturnType<typeof api.getAirportByIata>>;
-    getAirportByIcao: Awaited<ReturnType<typeof api.getAirportByIcao>>;
-    getAirportByCountryCode: Awaited<ReturnType<typeof api.getAirportByCountryCode>>;
-    getAirportByContinent: Awaited<ReturnType<typeof api.getAirportByContinent>>;
-    searchByName: Awaited<ReturnType<typeof api.searchByName>>;
-    findNearbyAirports: Awaited<ReturnType<typeof api.findNearbyAirports>>;
-    getAirportsByType: Awaited<ReturnType<typeof api.getAirportsByType>>;
-    getAutocompleteSuggestions: Awaited<ReturnType<typeof api.getAutocompleteSuggestions>>;
-    calculateDistance: Awaited<ReturnType<typeof api.calculateDistance>>;
-    getAirportLinks: Awaited<ReturnType<typeof api.getAirportLinks>>;
-    getAirportsByTimezone: Awaited<ReturnType<typeof api.getAirportsByTimezone>>;
-    findAirports: Awaited<ReturnType<typeof api.findAirports>>;
-    getAirportStatsByCountry: Awaited<ReturnType<typeof api.getAirportStatsByCountry>>;
-    getAirportStatsByContinent: Awaited<ReturnType<typeof api.getAirportStatsByContinent>>;
-    getLargestAirportsByContinent: Awaited<ReturnType<typeof api.getLargestAirportsByContinent>>;
-    getMultipleAirports: Awaited<ReturnType<typeof api.getMultipleAirports>>;
-    calculateDistanceMatrix: Awaited<ReturnType<typeof api.calculateDistanceMatrix>>;
-    findNearestAirport: Awaited<ReturnType<typeof api.findNearestAirport>>;
-    validateIataCode: Awaited<ReturnType<typeof api.validateIataCode>>;
-    validateIcaoCode: Awaited<ReturnType<typeof api.validateIcaoCode>>;
-    getAirportCount: Awaited<ReturnType<typeof api.getAirportCount>>;
-    isAirportOperational: Awaited<ReturnType<typeof api.isAirportOperational>>;
-    search: Awaited<ReturnType<typeof api.search>>;
-    getAirportsByCity: Awaited<ReturnType<typeof api.getAirportsByCity>>;
-    getAirportsByCityCode: Awaited<ReturnType<typeof api.getAirportsByCityCode>>;
-    getUtcOffset: Awaited<ReturnType<typeof api.getUtcOffset>>;
-    getLocalTime: Awaited<ReturnType<typeof api.getLocalTime>>;
-    formatAirportTime: Awaited<ReturnType<typeof api.formatAirportTime>>;
-}
+export type ToolResultMap = {
+    [K in ToolName]: Awaited<ReturnType<(typeof api)[K]>>;
+};
+/**
+ * Executes a tool by name with arguments shaped like its JSON Schema
+ * (see `airport-data-js/tools`). Arguments are mapped back to the library
+ * function signatures from the single-source metadata in `tools.ts`.
+ *
+ * When `name` is a known {@link ToolName} literal, `args` are checked against
+ * {@link ToolArgsMap} and the result is typed by {@link ToolResultMap}. Names only
+ * known at runtime (`string`) take any arguments and return `Promise<unknown>`.
+ *
+ * @param name - One of the names in `airportTools`.
+ * @param args - Arguments for the tool.
+ * @returns Whatever the underlying function returns.
+ * @throws If the tool name is unknown, or the arguments do not match the tool's JSON
+ *   Schema (types, required fields, enums, ranges, patterns; undeclared arguments are ignored by the check).
+ *
+ * @example
+ * ```typescript
+ * import { executeTool } from 'airport-data-js';
+ *
+ * const airports = await executeTool('search', { query: 'New York', limit: 3 });
+ * const airport = await executeTool('getAirportByIata', { iataCode: 'LHR' });
+ * ```
+ */
 export declare function executeTool<K extends ToolName>(name: K, ...args: {} extends ToolArgsMap[K] ? [args?: ToolArgsMap[K]] : [args: ToolArgsMap[K]]): Promise<ToolResultMap[K]>;
-export declare function executeTool(name: string, args?: Args): Promise<unknown>;
+export declare function executeTool<N extends string>(name: N extends ToolName ? never : N, args?: Args): Promise<unknown>;
 export {};
