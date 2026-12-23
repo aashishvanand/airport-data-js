@@ -139,6 +139,22 @@ const airports = await getAirportByIcao('EGLL');
 // Returns array of airports with ICAO code 'EGLL'
 ```
 
+#### `getAirportByFaaCode(faaCode)`
+Finds airports by their 3-character FAA location identifier.
+
+```javascript
+const [airport] = await getAirportByFaaCode('80F');
+console.log(airport.airport); // "Antlers Airport"
+```
+
+#### `getAirportByAnyCode(code)`
+Finds airports by IATA, ICAO, or FAA code. 4-character codes are looked up as ICAO; 3-character codes as IATA first, then FAA.
+
+```javascript
+const [heathrow] = await getAirportByAnyCode('EGLL');
+const [antlers] = await getAirportByAnyCode('80F');
+```
+
 #### `searchByName(query)`
 Searches for airports by name (case- and accent-insensitive, minimum 2 characters). For city-aware, ranked results use [`search`](#searchquery-options).
 
