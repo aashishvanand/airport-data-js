@@ -573,6 +573,21 @@ describe('Input validation and edge cases', () => {
         expect(await dst('ECN', '2016-12-03T12:00:00Z')).toBe(false);
     });
 
+    test('Dutch rail/bus stations no longer carry foreign ICAO codes or elevations (#270)', async () => {
+        const codes = ['QAR', 'QNQ', 'QPT', 'QYC', 'QYE', 'QYH', 'QYI', 'QYL', 'QYM', 'QYP', 'QYT', 'QYV', 'QYZ'];
+        for (const code of codes) {
+            const [record] = await lib.getAirportByIata(code);
+            expect(record.country_code).toBe('NL');
+            expect(record.icao).toBe('');
+            expect(record.elevation_ft).toBeNull();
+            expect(record.radarbox_url).toBe('');
+            expect(record.flightaware_url).toBe('');
+        }
+        await expect(lib.getAirportByIcao('LSZL')).rejects.toThrow('No data found for ICAO code: LSZL');
+        const nlStats = await lib.getAirportStatsByCountry('NL');
+        expect(nlStats.averageElevation).toBeLessThan(200);
+    });
+
     test('isDst ignores a summer zone name when the offset is constant all year', async () => {
         // Newer ICU versions call Punta Arenas "Chile Summer Time" all year; force that name on every Node version.
         const original = Intl.DateTimeFormat.prototype.formatToParts;
