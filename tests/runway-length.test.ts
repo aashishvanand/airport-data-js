@@ -48,9 +48,28 @@ describe('scripts/runway_length', () => {
         expect(target.runway_length).toBe(10548);
         expect(lookup(target).map(r => r.length_ft)).toEqual(['10548', '5394']);
     });
+
+    test('runways stay longest first when another is longer than the override', () => {
+        const lookup = createRunwayLookup([row({ ident: 'LEVC' })], [runway('LEVC', '12000'), runway('LEVC', '11000')]);
+        expect(lookup(airport({ icao: 'LEVC' })).map(r => r.length_ft)).toEqual(['11000', '10548']);
+    });
 });
 
 describe('runway_length data (#294)', () => {
+    // Fails when only one of the two was refreshed: run `npm run refresh:runways`.
+    test('agrees with the longest open runway in getRunways()', async () => {
+        const different: string[] = [];
+        for (const { iata, icao, type, runway_length } of airports) {
+            const code = icao || iata;
+            if (!code) continue;
+            const longest = (await getRunways(code)).find(r => !r.closed)?.length_ft ?? null;
+            if (longest !== null && isPlausibleRunwayLength(longest, type) && longest !== runway_length) {
+                different.push(`${code}: ${runway_length}, getRunways() ${longest}`);
+            }
+        }
+        expect(different).toEqual([]);
+    });
+
     test('every value is plausible', () => {
         expect(airports.filter(a => a.runway_length !== null && !isPlausibleRunwayLength(a.runway_length, a.type))).toEqual([]);
     });

@@ -82,8 +82,8 @@ export function isPlausibleRunwayLength(lengthFt: number, type: string): boolean
 }
 
 /**
- * Returns a lookup of an airport's runways: open ones first, then the longest first, with
- * the override applied to the first.
+ * Returns a lookup of an airport's runways: open ones first, then the longest first. An
+ * override replaces the length of the longest open one.
  */
 export function createRunwayLookup<T extends RunwayLengthRow>(
     airportRows: RunwayAirportRow[],
@@ -112,11 +112,14 @@ export function createRunwayLookup<T extends RunwayLengthRow>(
             && Math.abs(Number(row.latitude_deg) - latitude) < MAX_OFFSET_DEGREES
             // Wrapped, so 179.9 and -179.9 are 0.2 degrees apart.
             && Math.abs((Number(row.longitude_deg) - longitude + 540) % 360 - 180) < MAX_OFFSET_DEGREES);
-        const runways = [...(source ? runwaysByIdent.get(source.ident)! : [])].sort((a, b) =>
-            Number(a.closed) - Number(b.closed) || (feet(b.length_ft) ?? 0) - (feet(a.length_ft) ?? 0));
+        const longestFirst = (a: T, b: T) =>
+            Number(a.closed) - Number(b.closed) || (feet(b.length_ft) ?? 0) - (feet(a.length_ft) ?? 0);
+        const runways = [...(source ? runwaysByIdent.get(source.ident)! : [])].sort(longestFirst);
         const override = RUNWAY_LENGTH_OVERRIDES[String(icao)];
         if (override && runways[0]?.closed === '0') {
             runways[0] = { ...runways[0], length_ft: String(override.lengthFt) };
+            // Another runway can be longer than the corrected one.
+            runways.sort(longestFirst);
         }
         return runways;
     };
