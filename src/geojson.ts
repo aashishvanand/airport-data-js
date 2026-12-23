@@ -68,14 +68,15 @@ function greatCirclePoints(from: LatLon, to: LatLon): GeoJSONPosition[] {
     const b = vector(to);
     const cross = Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
     const angle = Math.atan2(cross, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+    const sinAngle = Math.sin(angle);
     // Exact antipodes have no single shortest path, so they get a plain line.
-    const steps = Math.sin(angle) < 1e-9 ? 1 : Math.max(1, Math.ceil(angle / RAD / MAX_STEP_DEG));
+    const steps = sinAngle < 1e-9 ? 1 : Math.max(1, Math.ceil(angle / RAD / MAX_STEP_DEG));
 
     const points: GeoJSONPosition[] = [[from.longitude, from.latitude]];
     for (let i = 1; i < steps; i++) {
         const f = i / steps;
-        const wa = Math.sin((1 - f) * angle) / Math.sin(angle);
-        const wb = Math.sin(f * angle) / Math.sin(angle);
+        const wa = Math.sin((1 - f) * angle) / sinAngle;
+        const wb = Math.sin(f * angle) / sinAngle;
         const [x, y, z] = [wa * a[0] + wb * b[0], wa * a[1] + wb * b[1], wa * a[2] + wb * b[2]];
         points.push([Math.atan2(y, x) / RAD, Math.atan2(z, Math.hypot(x, y)) / RAD]);
     }
