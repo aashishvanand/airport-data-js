@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [Unreleased]
+## [4.2.0] - 2026-12-23
 
 ### 🆕 New Features
 
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Search in local scripts** ([#259](https://github.com/aashishvanand/airport-data-js/issues/259)). `search`, `getAutocompleteSuggestions`, `searchByName` and `getAirportsByCity` accept names such as `東京`, `Москва`, `دبي` and `羽田空港`: 160 major cities, and 346 airports whose local names come from OurAirports. Queries in other scripts no longer throw; an unknown name returns `[]`. `npm run refresh:local-names` updates the airport names.
 - **`executeTool` is now generically typed** ([#256](https://github.com/aashishvanand/airport-data-js/issues/256)): calling `executeTool` with a known tool-name literal infers both its argument shape (`ToolArgsMap`) and resolved return type (`ToolResultMap`) instead of `Promise<unknown>`. Exports `ToolName`, `ToolArgsMap`, and `ToolResultMap`. Wrong arguments for a known name are now compile errors; names typed as plain `string` still take any arguments and return `Promise<unknown>`.
 - **Added `getAirportByFaaCode()` and `getAirportByAnyCode()` with matching tool definitions** ([#258](https://github.com/aashishvanand/airport-data-js/issues/258)). `getAirportByAnyCode` documents lookup precedence: 4-character codes check ICAO; 3-character codes check IATA first (letters only), then FAA location identifier.
-- **Added `airport-data-js/runways`** ([#263](https://github.com/aashishvanand/airport-data-js/issues/263)). `getRunways(code)` returns the length, width, surface, lighting, designators and closed status of 18,338 runways at 13,682 airports. It is a separate import with its own data, so the other bundles do not grow. `npm run refresh:runways` updates it.
+- **Added `airport-data-js/runways`** ([#263](https://github.com/aashishvanand/airport-data-js/issues/263)). `getRunways(code)` returns the length, width, surface, lighting, designators and closed status of 18,339 runways at 13,683 airports. It is a separate import with its own data, so the other bundles do not grow. `npm run refresh:runways` updates it.
 - **Typed errors** ([#254](https://github.com/aashishvanand/airport-data-js/issues/254)). `AirportNotFoundError` (`code: 'AIRPORT_NOT_FOUND'`, with the `codes` that did not match) and `ValidationError` (`code: 'INVALID_ARGUMENT'`) replace plain `Error`. Both extend `Error` and the messages are unchanged; `error.name` and `String(error)` now show the class name.
 
 ### ⚠️ Deprecations
