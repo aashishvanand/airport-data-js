@@ -432,6 +432,17 @@ const nearestHub = await findNearestAirport(1.35019, 103.994003, {
 });
 ```
 
+#### `findNearestAirports(lat, lon, options)`
+Finds several airports nearest to a point, closest first. `options` takes `radiusKm`, `limit`, and any `findAirports` filter. Returns 10 results by default, or every match when only `radiusKm` is given.
+
+```javascript
+const airports = await findNearestAirports(51.5074, -0.1278, {
+  radiusKm: 150,
+  limit: 5,
+  type: 'large_airport',
+});
+```
+
 ### Validation & Utilities
 
 #### `getDatasetInfo()`

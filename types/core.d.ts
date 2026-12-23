@@ -701,6 +701,36 @@ export declare function calculateDistanceMatrix(codes?: string[]): Promise<Dista
  */
 export declare function findNearestAirport(lat: number, lon: number, filters?: AirportFilters): Promise<AirportWithDistance | null>;
 /**
+ * Options for {@link findNearestAirports}, combining optional radius, limit, and airport filters.
+ */
+export interface FindNearestAirportsOptions extends AirportFilters {
+    /** Optional maximum distance from `(lat, lon)` in kilometers. */
+    radiusKm?: number;
+    /** Maximum number of results to return, nearest first. Defaults to `10` when `radiusKm` is omitted, or all matches within `radiusKm` when specified. */
+    limit?: number;
+}
+/**
+ * Finds the nearest airports to a geographic point, combining optional search radius,
+ * result limit, and airport filters (AND logic).
+ *
+ * @param lat - Latitude in decimal degrees (-90 to 90).
+ * @param lon - Longitude in decimal degrees (-180 to 180).
+ * @param options - Optional `radiusKm`, `limit`, and any {@link AirportFilters} criteria.
+ * @returns Matching airports sorted nearest-first, each with `distance` in kilometers.
+ * @throws If coordinates, options, radius, limit, or filter keys are invalid.
+ *
+ * @example
+ * ```typescript
+ * // 5 closest large airports within 150 km of central London
+ * const airports = await findNearestAirports(51.5074, -0.1278, {
+ *     radiusKm: 150,
+ *     limit: 5,
+ *     type: 'large_airport',
+ * });
+ * ```
+ */
+export declare function findNearestAirports(lat: number, lon: number, options?: FindNearestAirportsOptions): Promise<AirportWithDistance[]>;
+/**
  * Validates whether an IATA code exists in the airport database.
  *
  * @param code - The 3-letter IATA code to validate.

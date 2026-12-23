@@ -2426,6 +2426,127 @@ export async function findNearestAirport(lat: number, lon: number, filters: Airp
     return nearest;
 }
 
+interface AirportMatch {
+    airport: Airport;
+    rawDistance: number;
+    order: number;
+}
+
+/**
+ * All airports within `radiusKm` of a point, unsorted, using the latitude-sorted index.
+ * @private
+ */
+function _airportsWithin(lat: number, lon: number, radiusKm: number): AirportMatch[] {
+    const data = getData();
+    const geo = getGeoByLatitude();
+    const matches: AirportMatch[] = [];
+    const latDelta = radiusKm / 111;
+    const cosLat = Math.cos(toRad(lat));
+    const sinLatDelta = Math.sin(toRad(latDelta));
+    const checkLon = latDelta < 90 && sinLatDelta < cosLat;
+    const lonDelta = checkLon ? Math.asin(sinLatDelta / cosLat) * 180 / Math.PI : 360;
+    const minLat = lat - latDelta;
+    const maxLat = lat + latDelta;
+
+    let low = 0;
+    let high = geo.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (geo[mid].lat < minLat) low = mid + 1;
+        else high = mid;
+    }
+    for (let i = low; i < geo.length; i++) {
+        const g = geo[i];
+        if (g.lat > maxLat) break;
+        if (checkLon && Math.abs(((g.lon - lon + 540) % 360) - 180) > lonDelta) continue;
+        const rawDistance = haversineDistance(lat, lon, g.lat, g.lon);
+        if (rawDistance <= radiusKm) matches.push({ airport: data[g.index], rawDistance, order: g.index });
+    }
+    return matches;
+}
+
+/**
+ * Options for {@link findNearestAirports}, combining optional radius, limit, and airport filters.
+ */
+export interface FindNearestAirportsOptions extends AirportFilters {
+    /** Optional maximum distance from `(lat, lon)` in kilometers. */
+    radiusKm?: number;
+    /** Maximum number of results to return, nearest first. Defaults to `10` when `radiusKm` is omitted, or all matches within `radiusKm` when specified. */
+    limit?: number;
+}
+
+/**
+ * Finds the nearest airports to a geographic point, combining optional search radius,
+ * result limit, and airport filters (AND logic).
+ *
+ * @param lat - Latitude in decimal degrees (-90 to 90).
+ * @param lon - Longitude in decimal degrees (-180 to 180).
+ * @param options - Optional `radiusKm`, `limit`, and any {@link AirportFilters} criteria.
+ * @returns Matching airports sorted nearest-first, each with `distance` in kilometers.
+ * @throws If coordinates, options, radius, limit, or filter keys are invalid.
+ *
+ * @example
+ * ```typescript
+ * // 5 closest large airports within 150 km of central London
+ * const airports = await findNearestAirports(51.5074, -0.1278, {
+ *     radiusKm: 150,
+ *     limit: 5,
+ *     type: 'large_airport',
+ * });
+ * ```
+ */
+export async function findNearestAirports(
+    lat: number,
+    lon: number,
+    options: FindNearestAirportsOptions = {},
+): Promise<AirportWithDistance[]> {
+    if (typeof lat !== 'number' || !isFinite(lat) || lat < -90 || lat > 90) {
+        throw new Error("Invalid latitude. Must be a finite number between -90 and 90.");
+    }
+    if (typeof lon !== 'number' || !isFinite(lon) || lon < -180 || lon > 180) {
+        throw new Error("Invalid longitude. Must be a finite number between -180 and 180.");
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+        throw new Error("Invalid options. Provide an object with optional radiusKm, limit, and airport filters.");
+    }
+    const { radiusKm, limit, ...filters } = options;
+    if (radiusKm !== undefined && (typeof radiusKm !== 'number' || !isFinite(radiusKm) || radiusKm <= 0)) {
+        throw new Error("Invalid radiusKm. Must be a positive finite number in kilometers.");
+    }
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+        throw new Error("Invalid limit. Must be a positive integer.");
+    }
+    assertFilterObject(filters);
+
+    const maxResults = limit ?? (radiusKm !== undefined ? Infinity : 10);
+    let matches: AirportMatch[] = [];
+
+    if (hasActiveFilters(filters)) {
+        const filtered = _findAirportsInternal(filters);
+        for (let i = 0; i < filtered.length; i++) {
+            const airport = filtered[i];
+            if (typeof airport.latitude !== 'number' || typeof airport.longitude !== 'number') continue;
+            const rawDistance = haversineDistance(lat, lon, airport.latitude, airport.longitude);
+            if (radiusKm !== undefined && rawDistance > radiusKm) continue;
+            matches.push({ airport, rawDistance, order: i });
+        }
+    } else if (radiusKm !== undefined) {
+        matches = _airportsWithin(lat, lon, radiusKm);
+    } else {
+        // Widen the search until it holds enough results; everything outside is farther away.
+        for (let radius = 250; ; radius *= 4) {
+            matches = _airportsWithin(lat, lon, radius);
+            if (matches.length >= maxResults || radius > Math.PI * EARTH_RADIUS_KM) break;
+        }
+    }
+
+    matches.sort((a, b) => a.rawDistance - b.rawDistance || a.order - b.order);
+    return matches.slice(0, maxResults).map(({ airport, rawDistance }) => ({
+        ...airport,
+        distance: Math.round(rawDistance * 100) / 100,
+    }));
+}
+
 // ============================================================================
 // Validation & Utilities
 // ============================================================================
