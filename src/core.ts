@@ -1,6 +1,6 @@
 import { ungzip } from 'pako';
 import { currentTimeZoneName } from './tz_renames';
-import { clearPayload, getPayload } from './state';
+import { clearPayload, getPayload, getPayloadMeta } from './state';
 
 // ============================================================================
 // Types & Interfaces
@@ -286,6 +286,7 @@ export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
 let airportsData: Airport[] | null = null;
 let iataIndex: Map<string, Airport[]> | null = null;
 let icaoIndex: Map<string, Airport[]> | null = null;
+let faaIndex: Map<string, Airport[]> | null = null;
 let countryIndex: Map<string, Airport[]> | null = null;
 let continentIndex: Map<string, Airport[]> | null = null;
 let timezoneIndex: Map<string, Airport[]> | null = null;
@@ -478,6 +479,15 @@ function getIataIndex(): Map<string, Airport[]> {
 function getIcaoIndex(): Map<string, Airport[]> {
     if (!icaoIndex) icaoIndex = buildIndex(airport => airport.icao);
     return icaoIndex;
+}
+
+/**
+ * Builds and returns an index of airports by FAA location identifier.
+ * @private
+ */
+function getFaaIndex(): Map<string, Airport[]> {
+    if (!faaIndex) faaIndex = buildIndex(airport => airport.faa_code);
+    return faaIndex;
 }
 
 /**
@@ -967,6 +977,26 @@ function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
 }
 
 // ============================================================================
+// Dataset Loading
+// ============================================================================
+
+/**
+ * Loads the airport rows at startup or during idle time. The first call
+ * decompresses the data synchronously. Lookup indexes remain lazy.
+ * Repeated calls reuse the same rows.
+ */
+export async function preload(): Promise<void> {
+    getData();
+}
+
+export { preload as warmUp };
+
+/** Returns whether this entry point has loaded its rows, without loading them. */
+export function isDataLoaded(): boolean {
+    return airportsData !== null;
+}
+
+// ============================================================================
 // Core Search Functions
 // ============================================================================
 
@@ -1015,6 +1045,68 @@ export async function getAirportByIcao(icaoCode: string = ''): Promise<Airport[]
     const results = index.get(code) || [];
     if (results.length === 0) {
         throw new Error(`No data found for ICAO code: ${code}`);
+    }
+    return copyAirports(results);
+}
+
+/**
+ * Finds airports by their 3-character FAA location identifier.
+ *
+ * @param faaCode - The FAA location identifier (e.g., '80F').
+ * @returns Array of matching airport objects.
+ * @throws If the FAA code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [airport] = await getAirportByFaaCode('80F');
+ * console.log(airport.airport); // "Antlers Airport"
+ * ```
+ */
+export async function getAirportByFaaCode(faaCode: string = ''): Promise<Airport[]> {
+    const code = normalizeCode(faaCode);
+    validateRegex(code, /^[A-Z0-9]{3}$/, "Invalid FAA code format. Please provide a 3-character alphanumeric code, e.g., '80F'.");
+    const results = getFaaIndex().get(code) || [];
+    if (results.length === 0) {
+        throw new Error(`No data found for FAA code: ${code}`);
+    }
+    return copyAirports(results);
+}
+
+/**
+ * Finds airports by IATA, ICAO, or FAA location code.
+ *
+ * Lookup precedence:
+ * 1. 4-character alphanumeric codes are matched against ICAO codes.
+ * 2. 3-character codes are matched against IATA codes first (letters only),
+ *    then against FAA location identifiers.
+ *
+ * @param airportCode - A 3-character IATA/FAA code or 4-character ICAO code.
+ * @returns Array of matching airport objects.
+ * @throws If the code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [lhr] = await getAirportByAnyCode('LHR');  // IATA
+ * const [egll] = await getAirportByAnyCode('EGLL'); // ICAO
+ * const [antlers] = await getAirportByAnyCode('80F'); // FAA
+ * ```
+ */
+export async function getAirportByAnyCode(airportCode: string = ''): Promise<Airport[]> {
+    const code = normalizeCode(airportCode);
+    validateRegex(code, /^[A-Z0-9]{3,4}$/, "Invalid airport code format. Please provide a 3-character IATA/FAA code or 4-character ICAO code.");
+    let results: Airport[] = [];
+    if (code.length === 4) {
+        results = getIcaoIndex().get(code) || [];
+    } else {
+        if (/^[A-Z]{3}$/.test(code)) {
+            results = getIataIndex().get(code) || [];
+        }
+        if (results.length === 0) {
+            results = getFaaIndex().get(code) || [];
+        }
+    }
+    if (results.length === 0) {
+        throw new Error(`No data found for airport code: ${code}`);
     }
     return copyAirports(results);
 }
@@ -1645,13 +1737,14 @@ function zonedParts(timeZone: string, date: Date) {
 }
 
 /**
- * UTC offsets (minutes) on 1 January and 1 July of a year.
+ * UTC offsets (minutes) on 15 January and 15 July of a year.
+ * Mid-month avoids New Year's Day midnight transitions (e.g. Africa/Sao_Tome on 2018-01-01T01:00Z).
  * @private
  */
 function yearOffsets(timeZone: string, year: number): [number, number] {
     const at = (month: number) => {
         const d = new Date(0);
-        d.setUTCFullYear(year, month, 1);
+        d.setUTCFullYear(year, month, 15);
         return zonedParts(timeZone, d).offsetMinutes;
     };
     return [at(0), at(6)];
@@ -1675,6 +1768,51 @@ function hasDaylightName(timeZone: string, instant: Date): boolean {
 }
 
 /**
+ * If a zone keeps a single offset throughout `year` (sampled on 1 Jan 12:00Z, the 1st and
+ * 15th of each month, and 31 Dec 12:00Z), returns that offset in minutes; otherwise null.
+ * @private
+ */
+function constantYearOffset(timeZone: string, year: number): number | null {
+    const jan1 = new Date(0);
+    jan1.setUTCFullYear(year, 0, 1);
+    jan1.setUTCHours(12);
+    const first = zonedParts(timeZone, jan1).offsetMinutes;
+    for (let month = 0; month < 12; month++) {
+        for (const day of [1, 15]) {
+            if (month === 0 && day === 1) continue;
+            const d = new Date(0);
+            d.setUTCFullYear(year, month, day);
+            if (zonedParts(timeZone, d).offsetMinutes !== first) return null;
+        }
+    }
+    const dec31 = new Date(0);
+    dec31.setUTCFullYear(year, 11, 31);
+    dec31.setUTCHours(12);
+    return zonedParts(timeZone, dec31).offsetMinutes === first ? first : null;
+}
+
+/**
+ * Whether a zone keeps `offset` from 1 January (12:00Z) of `year` up to `instant`.
+ * @private
+ */
+function holdsSinceStartOfYear(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    const jan1 = new Date(0);
+    jan1.setUTCFullYear(year, 0, 1);
+    jan1.setUTCHours(12);
+    if (jan1.getTime() < instant.getTime() && zonedParts(timeZone, jan1).offsetMinutes !== offset) return false;
+    for (let month = 0; month < 12; month++) {
+        for (const day of [1, 15]) {
+            if (month === 0 && day === 1) continue;
+            const d = new Date(0);
+            d.setUTCFullYear(year, month, day);
+            if (d.getTime() >= instant.getTime()) return true;
+            if (zonedParts(timeZone, d).offsetMinutes !== offset) return false;
+        }
+    }
+    return true;
+}
+
+/**
  * Whether a zone keeps `offset` from `instant` to 1 January of the next year, checked on
  * the 1st and 15th of each remaining month. A temporary shift such as Morocco's Ramadan
  * change (about a month) ends before then; a permanent change of the standard does not.
@@ -1692,28 +1830,35 @@ function holdsUntilNextYear(timeZone: string, instant: Date, year: number, offse
 }
 
 /**
- * Whether an instant is shifted from its zone's standard offset.
+ * Whether an instant is shifted from its zone's standard offset at that moment.
  *
- * The standard offset is the lower of the January/July offsets, which works in both
- * hemispheres and counts a temporary backward shift (Morocco's Ramadan change, a
- * negative DST) as DST.
- *
- * A permanent change of the standard offset is not DST. When the new offset holds from
- * the instant through all of the next year: a backward change is the new standard (Moscow, October 2014;
- * Morocco, October 2026); a forward one asks the zone's name, which tells a DST period
- * later made permanent (Turkey, summer 2016) from a new standard (Turkey after
- * September 2016, Moscow 2011). Same rule as airport-data-python.
+ * The Intl API does not expose a zone's base/standard offset, so this combines:
+ * 1. Explicit daylight/summer zone names (e.g. Grand Turk after switching to EDT in 2018),
+ *    unless the offset never changes that year: Intl names some permanent offsets that way
+ *    (Punta Arenas has been "Chile Summer Time" all year since 2017).
+ * 2. The lower of the mid-January and mid-July offsets as the year's baseline standard,
+ *    which handles both hemispheres and negative DST such as Morocco's Ramadan shift.
+ * 3. Standard-offset continuity across year boundaries: an offset carried continuously
+ *    from a constant previous year is the old standard (Almaty Jan–Feb 2024, Juba Jan 2021,
+ *    Grand Turk Jan–Mar 2018, Moscow Oct 2014); a new offset held through the rest of the
+ *    year is the new standard when backward and matching next year's baseline (Grand Turk
+ *    Nov 2018, Moscow Oct 2014, Morocco Oct 2026) or forward and matching next year's January and July
+ *    (Moscow 2011, Turkey after Sep 2016).
  * @private
  */
 function isDaylightSaving(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    if (hasDaylightName(timeZone, instant) && constantYearOffset(timeZone, year) === null) return true;
     const [jan, jul] = yearOffsets(timeZone, year);
     const standard = Math.min(jan, jul);
     if (offset === standard) return false;
-    if (year < 9999) {
+    if (year > 1 && constantYearOffset(timeZone, year - 1) === offset && holdsSinceStartOfYear(timeZone, instant, year, offset)) {
+        return false;
+    }
+    if (year < 9999 && holdsUntilNextYear(timeZone, instant, year, offset)) {
         const [nextJan, nextJul] = yearOffsets(timeZone, year + 1);
-        if (nextJan === offset && nextJul === offset && holdsUntilNextYear(timeZone, instant, year, offset)) {
-            return offset > standard && hasDaylightName(timeZone, instant);
-        }
+        const nextStandard = Math.min(nextJan, nextJul);
+        if (offset < standard && nextStandard === offset) return false;
+        if (offset > standard && nextJan === offset && nextJul === offset) return false;
     }
     return true;
 }
@@ -2489,4 +2634,84 @@ export async function isAirportOperational(code: string): Promise<boolean> {
         throw new Error(`Airport not found for code: ${code}`);
     }
     return hasScheduledService(airport);
+}
+
+/** Record counts included in {@link DatasetInfo}. */
+export interface DatasetCounts {
+    total: number;
+    withIata: number;
+    withIcao: number;
+    withFaaCode: number;
+    withCity: number;
+    withCityCode: number;
+    withElevation: number;
+    withRunwayLength: number;
+    withScheduledService: number;
+}
+
+/** Metadata describing the currently loaded airport dataset. */
+export interface DatasetInfo {
+    generatedAt: string;
+    sources: string[];
+    sha256: string;
+    schemaVersion: number;
+    tzDataVersion: string;
+    variant: 'full' | 'lite';
+    counts: DatasetCounts;
+}
+
+/**
+ * Returns metadata about the loaded dataset (generation timestamp, sources,
+ * SHA-256 content hash, schema/timezone versions, variant, and record counts)
+ * for debugging, caching, and reproducible bug reports.
+ *
+ * @example
+ * ```typescript
+ * const info = await getDatasetInfo();
+ * console.log(info.variant, info.counts.total, info.sha256);
+ * ```
+ */
+export async function getDatasetInfo(): Promise<DatasetInfo> {
+    const data = getData();
+    const meta = getPayloadMeta();
+
+    let withIata = 0;
+    let withIcao = 0;
+    let withFaaCode = 0;
+    let withCity = 0;
+    let withCityCode = 0;
+    let withElevation = 0;
+    let withRunwayLength = 0;
+    let withScheduledService = 0;
+
+    for (const airport of data) {
+        if (airport.iata) withIata++;
+        if (airport.icao) withIcao++;
+        if (airport.faa_code) withFaaCode++;
+        if (airport.city) withCity++;
+        if (airport.city_code) withCityCode++;
+        if (airport.elevation_ft !== null && airport.elevation_ft !== undefined) withElevation++;
+        if (airport.runway_length !== null && airport.runway_length !== undefined) withRunwayLength++;
+        if (hasScheduledService(airport)) withScheduledService++;
+    }
+
+    return {
+        generatedAt: meta?.generatedAt ?? '',
+        sources: meta?.sources ? [...meta.sources] : [],
+        sha256: meta?.sha256 ?? '',
+        schemaVersion: meta?.schemaVersion ?? 1,
+        tzDataVersion: meta?.tzDataVersion ?? 'unknown',
+        variant: meta?.variant === 'lite' ? 'lite' : 'full',
+        counts: {
+            total: data.length,
+            withIata,
+            withIcao,
+            withFaaCode,
+            withCity,
+            withCityCode,
+            withElevation,
+            withRunwayLength,
+            withScheduledService,
+        },
+    };
 }

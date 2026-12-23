@@ -107,6 +107,20 @@ console.log(nearby); // Airports near Singapore Changi
 
 Code arguments (IATA, ICAO, country, continent, city, and mixed code lookups) are trimmed and accepted in any case, so `'lhr'`, `' LHR '` and `'LHR'` are equivalent.
 
+### Dataset loading
+
+Both the full and lite entry points load airport rows on the first query by default. To move that work out of the first request, call `preload()` (alias `warmUp()`) at startup or during idle time.
+
+```javascript
+import { preload, isDataLoaded } from 'airport-data-js';
+
+console.log(isDataLoaded()); // false before the first query or preload
+await preload();
+console.log(isDataLoaded()); // true
+```
+
+`isDataLoaded()` reads the current bundle's state synchronously. The first `preload()` decompresses and builds the rows synchronously before its promise resolves. Repeated calls reuse those rows. Lookup indexes are still built on demand.
+
 ### Core Search Functions
 
 #### `getAirportByIata(iataCode)`
@@ -123,6 +137,22 @@ Finds airports by their 4-character ICAO code.
 ```javascript
 const airports = await getAirportByIcao('EGLL');
 // Returns array of airports with ICAO code 'EGLL'
+```
+
+#### `getAirportByFaaCode(faaCode)`
+Finds airports by their 3-character FAA location identifier.
+
+```javascript
+const [airport] = await getAirportByFaaCode('80F');
+console.log(airport.airport); // "Antlers Airport"
+```
+
+#### `getAirportByAnyCode(code)`
+Finds airports by IATA, ICAO, or FAA code. 4-character codes are looked up as ICAO; 3-character codes as IATA first, then FAA.
+
+```javascript
+const [heathrow] = await getAirportByAnyCode('EGLL');
+const [antlers] = await getAirportByAnyCode('80F');
 ```
 
 #### `searchByName(query)`
@@ -402,7 +432,26 @@ const nearestHub = await findNearestAirport(1.35019, 103.994003, {
 });
 ```
 
+#### `findNearestAirports(lat, lon, options)`
+Finds several airports nearest to a point, closest first. `options` takes `radiusKm`, `limit`, and any `findAirports` filter. Returns 10 results by default, or every match when only `radiusKm` is given.
+
+```javascript
+const airports = await findNearestAirports(51.5074, -0.1278, {
+  radiusKm: 150,
+  limit: 5,
+  type: 'large_airport',
+});
+```
+
 ### Validation & Utilities
+
+#### `getDatasetInfo()`
+Returns metadata about the loaded dataset: generation time, sources, SHA-256 hash, schema and time zone data versions, variant (`full` or `lite`), and record counts. Useful for caching and bug reports.
+
+```javascript
+const info = await getDatasetInfo();
+console.log(info.variant, info.generatedAt, info.counts.total);
+```
 
 #### `validateIataCode(code)`
 Validates if an IATA code exists in the database.
@@ -445,7 +494,7 @@ const notOperational = await isAirportOperational('SOME_SMALL_AIRPORT'); // fals
 
 ## Error Handling
 
-All functions return promises and may throw errors for invalid input or when no data is found.
+Query functions return promises and may throw errors for invalid input or when no data is found.
 
 ```javascript
 try {
