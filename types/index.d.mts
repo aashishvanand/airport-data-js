@@ -7,5 +7,6 @@
  * bundle without the website, Wikipedia, and flight-tracker URL fields.
  */
 export * from './core.mjs';
+export { AirportNotFoundError, setFutureFlags, ValidationError, type AirportDataErrorCode, type FutureFlags, } from './errors.mjs';
 export type { GeoJSONFeature, GeoJSONFeatureCollection, GeoJSONLineString, GeoJSONMultiLineString, GeoJSONPoint, GeoJSONPosition, } from './geojson.mjs';
 export { executeTool, type ToolArgsMap, type ToolName, type ToolResultMap } from './execute.mjs';

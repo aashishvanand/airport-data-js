@@ -1,4 +1,5 @@
 import { BoundedCache } from './bounded_cache';
+import { AirportNotFoundError, noMatches, unknownAirport, ValidationError } from './errors';
 import { hasLocalScript, localAirportNames, localCityCodes, localLength, normalizeLocal } from './local_names';
 import { SearchIndex } from './search_index';
 import { ungzip } from 'pako';
@@ -630,7 +631,7 @@ function normalizeText(value: string): string {
 function assertSearchable(query: string): void {
     const length = hasLocalScript(query) ? localLength(normalizeLocal(query)) : normalizeText(query).length;
     if (length < 2) {
-        throw new Error("Search query must contain at least 2 letters or digits.");
+        throw new ValidationError("Search query must contain at least 2 letters or digits.");
     }
 }
 
@@ -846,7 +847,7 @@ function hasScheduledService(airport: Airport): boolean {
  */
 function validateRegex(data: string, regex: RegExp, errorMessage: string): void {
     if (!regex.test(data)) {
-        throw new Error(errorMessage);
+        throw new ValidationError(errorMessage);
     }
 }
 
@@ -935,29 +936,29 @@ function normalizeFilterValue(key: string, value: unknown): unknown {
             if (normalized === 'true' || normalized === 'yes') return true;
             if (normalized === 'false' || normalized === 'no') return false;
         }
-        throw new Error("Invalid value for filter 'scheduled_service'. Expected a boolean or \"TRUE\"/\"FALSE\".");
+        throw new ValidationError("Invalid value for filter 'scheduled_service'. Expected a boolean or \"TRUE\"/\"FALSE\".");
     }
     if (key === 'has_scheduled_service') {
         if (typeof value !== 'boolean') {
-            throw new Error("Invalid value for filter 'has_scheduled_service'. Expected a boolean.");
+            throw new ValidationError("Invalid value for filter 'has_scheduled_service'. Expected a boolean.");
         }
         return value;
     }
     if (NUMBER_FILTER_KEYS.has(key)) {
         if (typeof value !== 'number' || !isFinite(value)) {
-            throw new Error(`Invalid value for filter '${key}'. Expected a finite number.`);
+            throw new ValidationError(`Invalid value for filter '${key}'. Expected a finite number.`);
         }
         return value;
     }
     if (NULLABLE_NUMBER_FILTER_KEYS.has(key)) {
         if (value === null) return null;
         if (typeof value !== 'number' || !isFinite(value)) {
-            throw new Error(`Invalid value for filter '${key}'. Expected a finite number or null.`);
+            throw new ValidationError(`Invalid value for filter '${key}'. Expected a finite number or null.`);
         }
         return value;
     }
     if (typeof value !== 'string') {
-        throw new Error(`Invalid value for filter '${key}'. Expected a string.`);
+        throw new ValidationError(`Invalid value for filter '${key}'. Expected a string.`);
     }
     if (UPPERCASE_FILTER_KEYS.has(key)) return value.trim().toUpperCase();
     if (key === 'type') return value.trim().toLowerCase();
@@ -967,7 +968,7 @@ function normalizeFilterValue(key: string, value: unknown): unknown {
 /** @private */
 function assertFilterObject(filters: unknown): asserts filters is AirportFilters {
     if (filters === null || typeof filters !== 'object' || Array.isArray(filters)) {
-        throw new Error("Invalid filters. Provide an object of filter criteria.");
+        throw new ValidationError("Invalid filters. Provide an object of filter criteria.");
     }
 }
 
@@ -987,7 +988,7 @@ function prepareFilters(filters: AirportFilters): { candidates: Airport[]; match
     for (const [key, value] of Object.entries(filters)) {
         if (value === undefined) continue;
         if (!ALLOWED_FILTER_KEYS.has(key)) {
-            throw new Error(`Unrecognized filter key: '${key}'. Allowed keys: ${[...ALLOWED_FILTER_KEYS].join(', ')}`);
+            throw new ValidationError(`Unrecognized filter key: '${key}'. Allowed keys: ${[...ALLOWED_FILTER_KEYS].join(', ')}`);
         }
         activeFilters[key] = normalizeFilterValue(key, value);
     }
@@ -1135,7 +1136,7 @@ export async function getAirportByIata(iataCode: string = ''): Promise<Airport[]
     const index = getIataIndex();
     const results = index.get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for IATA code: ${code}`);
+        throw new AirportNotFoundError(`No data found for IATA code: ${code}`, [code]);
     }
     return copyAirports(results);
 }
@@ -1159,7 +1160,7 @@ export async function getAirportByIcao(icaoCode: string = ''): Promise<Airport[]
     const index = getIcaoIndex();
     const results = index.get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for ICAO code: ${code}`);
+        throw new AirportNotFoundError(`No data found for ICAO code: ${code}`, [code]);
     }
     return copyAirports(results);
 }
@@ -1182,7 +1183,7 @@ export async function getAirportByFaaCode(faaCode: string = ''): Promise<Airport
     validateRegex(code, /^[A-Z0-9]{3}$/, "Invalid FAA code format. Please provide a 3-character alphanumeric code, e.g., '80F'.");
     const results = getFaaIndex().get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for FAA code: ${code}`);
+        throw new AirportNotFoundError(`No data found for FAA code: ${code}`, [code]);
     }
     return copyAirports(results);
 }
@@ -1221,7 +1222,7 @@ export async function getAirportByAnyCode(airportCode: string = ''): Promise<Air
         }
     }
     if (results.length === 0) {
-        throw new Error(`No data found for airport code: ${code}`);
+        throw new AirportNotFoundError(`No data found for airport code: ${code}`, [code]);
     }
     return copyAirports(results);
 }
@@ -1233,6 +1234,7 @@ export async function getAirportByAnyCode(airportCode: string = ''): Promise<Air
  * @param countryCode - The ISO 3166-1 alpha-2 country code (e.g., 'US').
  * @returns Array of matching airport objects.
  * @throws If the country code format is invalid or no data is found.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -1246,7 +1248,7 @@ export async function getAirportByCountryCode(countryCode: string = ''): Promise
     const index = getCountryIndex();
     const results = index.get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for Country Code: ${code}`);
+        return noMatches('getAirportByCountryCode', new AirportNotFoundError(`No data found for Country Code: ${code}`, [code]));
     }
     return copyAirports(results);
 }
@@ -1261,6 +1263,7 @@ export async function getAirportByCountryCode(countryCode: string = ''): Promise
  * @param continentCode - The continent code (e.g., 'AS' for Asia).
  * @returns Array of matching airport objects.
  * @throws If the continent code format is invalid or no data is found.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -1274,7 +1277,7 @@ export async function getAirportByContinent(continentCode: string = ''): Promise
     const index = getContinentIndex();
     const results = index.get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for Continent Code: ${continentCode}`);
+        return noMatches('getAirportByContinent', new AirportNotFoundError(`No data found for Continent Code: ${continentCode}`, [code]));
     }
     return copyAirports(results);
 }
@@ -1295,10 +1298,10 @@ export async function getAirportByContinent(continentCode: string = ''): Promise
  */
 export async function searchByName(query: string = ''): Promise<Airport[]> {
     if (typeof query !== 'string') {
-        throw new Error("Search query must be a string.");
+        throw new ValidationError("Search query must be a string.");
     }
     if (query.length > 100) {
-        throw new Error("Search query must not exceed 100 characters.");
+        throw new ValidationError("Search query must not exceed 100 characters.");
     }
     assertSearchable(query);
     if (hasLocalScript(query)) {
@@ -1337,16 +1340,16 @@ export async function searchByName(query: string = ''): Promise<Airport[]> {
  */
 export async function findNearbyAirports(lat: number, lon: number, radiusKm: number = 100, limit?: number): Promise<AirportWithDistance[]> {
     if (typeof lat !== 'number' || !isFinite(lat) || lat < -90 || lat > 90) {
-        throw new Error("Invalid latitude. Must be a finite number between -90 and 90.");
+        throw new ValidationError("Invalid latitude. Must be a finite number between -90 and 90.");
     }
     if (typeof lon !== 'number' || !isFinite(lon) || lon < -180 || lon > 180) {
-        throw new Error("Invalid longitude. Must be a finite number between -180 and 180.");
+        throw new ValidationError("Invalid longitude. Must be a finite number between -180 and 180.");
     }
     if (typeof radiusKm !== 'number' || !isFinite(radiusKm) || radiusKm <= 0) {
-        throw new Error("Invalid radius. Must be a positive finite number in kilometers.");
+        throw new ValidationError("Invalid radius. Must be a positive finite number in kilometers.");
     }
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-        throw new Error("Invalid limit. Must be a positive integer.");
+        throw new ValidationError("Invalid limit. Must be a positive integer.");
     }
 
     const data = getData();
@@ -1409,10 +1412,10 @@ export async function findNearbyAirports(lat: number, lon: number, radiusKm: num
  */
 export async function getAirportsByType(type: string = '', limit?: number): Promise<Airport[]> {
     if (typeof type !== 'string' || type.length === 0) {
-        throw new Error("Invalid type provided.");
+        throw new ValidationError("Invalid type provided.");
     }
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-        throw new Error("Invalid limit. Must be a positive integer.");
+        throw new ValidationError("Invalid limit. Must be a positive integer.");
     }
     const lowerCaseType = type.toLowerCase();
     const index = getTypeIndex();
@@ -1443,6 +1446,7 @@ export async function getAirportsByType(type: string = '', limit?: number): Prom
  * @param code1 - The IATA or ICAO code of the first airport.
  * @param code2 - The IATA or ICAO code of the second airport.
  * @returns The distance in kilometers, or null if an airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -1455,10 +1459,18 @@ export async function calculateDistance(code1: string, code2: string): Promise<n
     const airport2 = _getAirportByCodeDirect(code2);
 
     if (!airport1 || !airport2) {
-        return null;
+        return unknownAirport('calculateDistance', missingCodes([code1, airport1], [code2, airport2]));
     }
 
     return haversineDistance(airport1.latitude, airport1.longitude, airport2.latitude, airport2.longitude);
+}
+
+/**
+ * The codes whose lookup found no airport.
+ * @private
+ */
+function missingCodes(...lookups: Array<[code: string, found: unknown]>): string[] {
+    return lookups.filter(([, found]) => !found).map(([code]) => code);
 }
 
 /** @private */
@@ -1480,6 +1492,7 @@ function _distanceAndBearing(from: Airport, to: Airport): DistanceAndBearing {
  * @param fromCode - The IATA or ICAO code of the departure airport.
  * @param toCode - The IATA or ICAO code of the arrival airport.
  * @returns Distance and bearings (all 0 for the same airport), or null if an airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -1492,7 +1505,8 @@ function _distanceAndBearing(from: Airport, to: Airport): DistanceAndBearing {
 export async function distanceAndBearing(fromCode: string, toCode: string): Promise<DistanceAndBearing | null> {
     const from = _getAirportByCodeDirect(fromCode);
     const to = _getAirportByCodeDirect(toCode);
-    return from && to ? _distanceAndBearing(from, to) : null;
+    if (!from || !to) return unknownAirport('distanceAndBearing', missingCodes([fromCode, from], [toCode, to]));
+    return _distanceAndBearing(from, to);
 }
 
 // ============================================================================
@@ -1520,7 +1534,7 @@ function toFeature<T extends Airport>(airport: T): AirportFeature<T> {
  */
 export function airportsToGeoJSON<T extends Airport>(airports: ReadonlyArray<T | null>): GeoJSONFeatureCollection<AirportFeature<T>> {
     if (!Array.isArray(airports)) {
-        throw new Error("Airports must be an array of airport objects.");
+        throw new ValidationError("Airports must be an array of airport objects.");
     }
     const present = (airports as ReadonlyArray<T | null>).filter((airport): airport is T => airport !== null);
     return { type: 'FeatureCollection', features: present.map(toFeature) };
@@ -1543,15 +1557,15 @@ export function airportsToGeoJSON<T extends Airport>(airports: ReadonlyArray<T |
  */
 export async function getRouteGeoJSON(codes: string[] = []): Promise<GeoJSONFeatureCollection<RouteLegFeature | AirportFeature>> {
     if (!Array.isArray(codes) || codes.length < 2) {
-        throw new Error("Codes must be an array with at least 2 airport codes.");
+        throw new ValidationError("Codes must be an array with at least 2 airport codes.");
     }
     if (codes.length > 100) {
-        throw new Error("Too many codes for a route. Maximum allowed is 100.");
+        throw new ValidationError("Too many codes for a route. Maximum allowed is 100.");
     }
     const found = codes.map(code => _getAirportByCodeDirect(code));
     const invalidCodes = codes.filter((_, i) => found[i] === null);
     if (invalidCodes.length > 0) {
-        throw new Error(`Invalid or not found airport codes: ${invalidCodes.join(', ')}`);
+        throw new AirportNotFoundError(`Invalid or not found airport codes: ${invalidCodes.join(', ')}`, invalidCodes);
     }
     const airports = found as Airport[];
     const legs = airports.slice(1).map((to, i): RouteLegFeature => ({
@@ -1915,35 +1929,35 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
  */
 export async function search(query: string = '', options: SearchOptions = {}): Promise<AirportSearchResult[]> {
     if (typeof query !== 'string') {
-        throw new Error("Search query must be a string.");
+        throw new ValidationError("Search query must be a string.");
     }
     if (query.length > 100) {
-        throw new Error("Search query must not exceed 100 characters.");
+        throw new ValidationError("Search query must not exceed 100 characters.");
     }
     assertSearchable(query);
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-        throw new Error("Invalid options. Provide an object with optional limit, scheduledOnly, types, country_code, and fuzzy fields.");
+        throw new ValidationError("Invalid options. Provide an object with optional limit, scheduledOnly, types, country_code, and fuzzy fields.");
     }
     const limit = options.limit ?? 10;
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100) {
-        throw new Error("Invalid limit. Must be an integer between 1 and 100.");
+        throw new ValidationError("Invalid limit. Must be an integer between 1 and 100.");
     }
     if (options.scheduledOnly !== undefined && typeof options.scheduledOnly !== 'boolean') {
-        throw new Error("Invalid scheduledOnly. Expected a boolean.");
+        throw new ValidationError("Invalid scheduledOnly. Expected a boolean.");
     }
     if (options.fuzzy !== undefined && typeof options.fuzzy !== 'boolean') {
-        throw new Error("Invalid fuzzy. Expected a boolean.");
+        throw new ValidationError("Invalid fuzzy. Expected a boolean.");
     }
     if (options.types !== undefined) {
         if (!Array.isArray(options.types) || options.types.length === 0 || options.types.some(type => typeof type !== 'string' || type.trim() === '')) {
-            throw new Error("Invalid types. Expected a non-empty array of airport type strings.");
+            throw new ValidationError("Invalid types. Expected a non-empty array of airport type strings.");
         }
     }
     let countryCode: string | undefined;
     if (options.country_code !== undefined) {
         const trimmed = typeof options.country_code === 'string' ? options.country_code.trim() : '';
         if (!/^[A-Za-z]{2}$/.test(trimmed)) {
-            throw new Error("Invalid country_code. Expected a 2-letter country code, e.g. 'GB'.");
+            throw new ValidationError("Invalid country_code. Expected a 2-letter country code, e.g. 'GB'.");
         }
         countryCode = trimmed.toUpperCase();
     }
@@ -1975,7 +1989,7 @@ export async function search(query: string = '', options: SearchOptions = {}): P
  */
 export async function getAirportsByCity(city: string = ''): Promise<Airport[]> {
     if (typeof city !== 'string' || city.length > 100 || (normalizeText(city).length === 0 && !hasLocalScript(city))) {
-        throw new Error("City must be a non-empty string of at most 100 characters.");
+        throw new ValidationError("City must be a non-empty string of at most 100 characters.");
     }
     const key = normalizeText(city);
     const results = new Set(getCityIndex().get(key) || []);
@@ -2027,14 +2041,14 @@ const partsFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_ZON
  */
 function toDate(input: DateInput | null | undefined): Date {
     if (input === null) {
-        throw new Error("Invalid date. Provide a Date, epoch milliseconds, or an ISO 8601 string (null is not a date).");
+        throw new ValidationError("Invalid date. Provide a Date, epoch milliseconds, or an ISO 8601 string (null is not a date).");
     }
     const date = input === undefined ? new Date() : input instanceof Date ? new Date(input.getTime()) : new Date(input);
     if (isNaN(date.getTime())) {
-        throw new Error("Invalid date. Provide a Date, epoch milliseconds, or an ISO 8601 string.");
+        throw new ValidationError("Invalid date. Provide a Date, epoch milliseconds, or an ISO 8601 string.");
     }
     if (date.getUTCFullYear() < 1) {
-        throw new Error("Invalid date. Dates before year 1 are not supported.");
+        throw new ValidationError("Invalid date. Dates before year 1 are not supported.");
     }
     return date;
 }
@@ -2243,6 +2257,7 @@ function _getTimeZone(code: string): string | null {
  * @param code - IATA or ICAO code.
  * @param date - The instant to evaluate (default: now).
  * @returns Offset in hours (e.g., -5, 5.5), or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -2254,7 +2269,7 @@ function _getTimeZone(code: string): string | null {
  */
 export async function getUtcOffset(code: string, date?: DateInput): Promise<number | null> {
     const timeZone = _getTimeZone(code);
-    if (!timeZone) return null;
+    if (!timeZone) return unknownAirport('getUtcOffset', [code]);
     return zonedParts(timeZone, toDate(date)).offsetMinutes / 60;
 }
 
@@ -2264,6 +2279,7 @@ export async function getUtcOffset(code: string, date?: DateInput): Promise<numb
  * @param code - IATA or ICAO code.
  * @param date - The instant to convert (default: now).
  * @returns Local time details, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -2275,8 +2291,12 @@ export async function getUtcOffset(code: string, date?: DateInput): Promise<numb
  */
 export async function getLocalTime(code: string, date?: DateInput): Promise<AirportLocalTime | null> {
     const timeZone = _getTimeZone(code);
-    if (!timeZone) return null;
-    const instant = toDate(date);
+    if (!timeZone) return unknownAirport('getLocalTime', [code]);
+    return _localTime(timeZone, toDate(date));
+}
+
+/** @private */
+function _localTime(timeZone: string, instant: Date): AirportLocalTime {
     const p = zonedParts(timeZone, instant);
 
     const isDst = isDaylightSaving(timeZone, instant, p.year, p.offsetMinutes);
@@ -2308,6 +2328,7 @@ export async function getLocalTime(code: string, date?: DateInput): Promise<Airp
  * @param toCode - IATA or ICAO code of the second airport.
  * @param date - The instant to convert (default: now).
  * @returns Local time at both airports, or null if either is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -2321,8 +2342,13 @@ export async function getLocalTime(code: string, date?: DateInput): Promise<Airp
 export async function convertAirportTime(fromCode: string, toCode: string, date?: DateInput): Promise<AirportTimeConversion | null> {
     // Resolved once, so both sides describe the same instant when `date` is omitted.
     const instant = toDate(date);
-    const [from, to] = await Promise.all([getLocalTime(fromCode, instant), getLocalTime(toCode, instant)]);
-    if (!from || !to) return null;
+    const fromZone = _getTimeZone(fromCode);
+    const toZone = _getTimeZone(toCode);
+    if (!fromZone || !toZone) {
+        return unknownAirport('convertAirportTime', missingCodes([fromCode, fromZone], [toCode, toZone]));
+    }
+    const from = _localTime(fromZone, instant);
+    const to = _localTime(toZone, instant);
     return { from, to, differenceHours: to.utcOffset - from.utcOffset };
 }
 
@@ -2334,6 +2360,7 @@ export async function convertAirportTime(fromCode: string, toCode: string, date?
  *   Intl.DateTimeFormat options. Defaults to `{ dateStyle: 'medium', timeStyle: 'short' }`
  *   when no date/time fields are given.
  * @returns The formatted string, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -2346,9 +2373,9 @@ export async function convertAirportTime(fromCode: string, toCode: string, date?
  */
 export async function formatAirportTime(code: string, options: FormatAirportTimeOptions = {}): Promise<string | null> {
     const timeZone = _getTimeZone(code);
-    if (!timeZone) return null;
+    if (!timeZone) return unknownAirport('formatAirportTime', [code]);
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-        throw new Error("Invalid options. Provide an object with optional date, locale, and Intl.DateTimeFormat fields.");
+        throw new ValidationError("Invalid options. Provide an object with optional date, locale, and Intl.DateTimeFormat fields.");
     }
     const { date, locale = 'en-US', ...intlOptions } = options;
     const hasFields = ['dateStyle', 'timeStyle', 'year', 'month', 'day', 'weekday', 'hour', 'minute', 'second', 'era', 'timeZoneName', 'dayPeriod', 'fractionalSecondDigits']
@@ -2361,7 +2388,7 @@ export async function formatAirportTime(code: string, options: FormatAirportTime
         return localeFormatter(locale, formatOptions).format(instant);
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        throw new Error(`Invalid date/time format options for locale "${locale}": ${message}`);
+        throw new ValidationError(`Invalid date/time format options for locale "${locale}": ${message}`);
     }
 }
 
@@ -2403,7 +2430,7 @@ export async function findAirports(filters: AirportFilters = {}): Promise<Airpor
  * ```
  */
 export async function getAirportsByTimezone(timezone: string = ''): Promise<Airport[]> {
-    if (typeof timezone !== 'string' || timezone.trim() === '') throw new Error("Timezone cannot be empty.");
+    if (typeof timezone !== 'string' || timezone.trim() === '') throw new ValidationError("Timezone cannot be empty.");
     const index = getTimezoneIndex();
     const results = index.get(currentTimeZoneName(timezone.trim())) || [];
     return copyAirports(results);
@@ -2414,6 +2441,7 @@ export async function getAirportsByTimezone(timezone: string = ''): Promise<Airp
  *
  * @param code - The IATA or ICAO code of the airport.
  * @returns An object of links, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -2424,7 +2452,7 @@ export async function getAirportsByTimezone(timezone: string = ''): Promise<Airp
 export async function getAirportLinks(code: string): Promise<AirportLinks | null> {
     const airport = _getAirportByCodeDirect(code);
     if (!airport) {
-        return null;
+        return unknownAirport('getAirportLinks', [code]);
     }
     return {
         website: airport.website,
@@ -2462,7 +2490,7 @@ export async function getAirportStatsByCountry(countryCode: string = ''): Promis
     const airports = index.get(code) || [];
 
     if (airports.length === 0) {
-        throw new Error(`No airports found for Country Code: ${code}`);
+        throw new AirportNotFoundError(`No airports found for Country Code: ${code}`, [code]);
     }
 
     const timezonesSet = new Set<string>();
@@ -2532,7 +2560,7 @@ export async function getAirportStatsByContinent(continentCode: string = ''): Pr
     const airports = index.get(code) || [];
 
     if (airports.length === 0) {
-        throw new Error(`No airports found for Continent Code: ${code}`);
+        throw new AirportNotFoundError(`No airports found for Continent Code: ${code}`, [code]);
     }
 
     const timezonesSet = new Set<string>();
@@ -2592,6 +2620,7 @@ export async function getAirportStatsByContinent(continentCode: string = ''): Pr
  * @param sortBy - Sort criteria: 'runway' or 'elevation' (default: 'runway').
  * @returns Array of airports sorted by the specified criteria (descending).
  * @throws If the continent code format is invalid.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -2603,16 +2632,16 @@ export async function getLargestAirportsByContinent(continentCode: string = '', 
     const code = normalizeCode(continentCode);
     validateRegex(code, /^[A-Z]{2}$/, "Invalid Continent Code format. Please provide a 2-letter code, e.g., 'AS'.");
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
-        throw new Error("Invalid limit. Must be an integer between 1 and 1000.");
+        throw new ValidationError("Invalid limit. Must be an integer between 1 and 1000.");
     }
     if (sortBy !== 'runway' && sortBy !== 'elevation') {
-        throw new Error("Invalid sortBy value. Must be 'runway' or 'elevation'.");
+        throw new ValidationError("Invalid sortBy value. Must be 'runway' or 'elevation'.");
     }
     const index = getContinentIndex();
     const airports = index.get(code) || [];
 
     if (airports.length === 0) {
-        throw new Error(`No airports found for Continent Code: ${code}`);
+        return noMatches('getLargestAirportsByContinent', new AirportNotFoundError(`No airports found for Continent Code: ${code}`, [code]));
     }
 
     const cacheKey = `${code}:${sortBy}`;
@@ -2652,10 +2681,10 @@ export async function getLargestAirportsByContinent(continentCode: string = '', 
  */
 export async function getMultipleAirports(codes: string[] = []): Promise<(Airport | null)[]> {
     if (!Array.isArray(codes)) {
-        throw new Error("Codes must be an array of IATA or ICAO codes.");
+        throw new ValidationError("Codes must be an array of IATA or ICAO codes.");
     }
     if (codes.length > 500) {
-        throw new Error("Too many codes requested. Maximum allowed is 500.");
+        throw new ValidationError("Too many codes requested. Maximum allowed is 500.");
     }
 
     return codes.map(code => {
@@ -2681,17 +2710,17 @@ export async function getMultipleAirports(codes: string[] = []): Promise<(Airpor
  */
 export async function calculateDistanceMatrix(codes: string[] = []): Promise<DistanceMatrix> {
     if (!Array.isArray(codes) || codes.length < 2) {
-        throw new Error("Codes must be an array with at least 2 airport codes.");
+        throw new ValidationError("Codes must be an array with at least 2 airport codes.");
     }
     if (codes.length > 100) {
-        throw new Error("Too many codes for distance matrix. Maximum allowed is 100 (produces 10,000 calculations).");
+        throw new ValidationError("Too many codes for distance matrix. Maximum allowed is 100 (produces 10,000 calculations).");
     }
 
     const airports = codes.map(code => _getAirportByCodeDirect(code));
 
     const invalidCodes = codes.filter((code, index) => airports[index] === null);
     if (invalidCodes.length > 0) {
-        throw new Error(`Invalid or not found airport codes: ${invalidCodes.join(', ')}`);
+        throw new AirportNotFoundError(`Invalid or not found airport codes: ${invalidCodes.join(', ')}`, invalidCodes);
     }
 
     const coords = airports.map(airport => ({
@@ -2746,10 +2775,10 @@ export async function calculateDistanceMatrix(codes: string[] = []): Promise<Dis
  */
 export async function findNearestAirport(lat: number, lon: number, filters: AirportFilters = {}): Promise<AirportWithDistance | null> {
     if (typeof lat !== 'number' || !isFinite(lat) || lat < -90 || lat > 90) {
-        throw new Error("Invalid latitude. Must be a finite number between -90 and 90.");
+        throw new ValidationError("Invalid latitude. Must be a finite number between -90 and 90.");
     }
     if (typeof lon !== 'number' || !isFinite(lon) || lon < -180 || lon > 180) {
-        throw new Error("Invalid longitude. Must be a finite number between -180 and 180.");
+        throw new ValidationError("Invalid longitude. Must be a finite number between -180 and 180.");
     }
 
     assertFilterObject(filters);
@@ -2882,20 +2911,20 @@ export async function findNearestAirports(
     options: FindNearestAirportsOptions = {},
 ): Promise<AirportWithDistance[]> {
     if (typeof lat !== 'number' || !isFinite(lat) || lat < -90 || lat > 90) {
-        throw new Error("Invalid latitude. Must be a finite number between -90 and 90.");
+        throw new ValidationError("Invalid latitude. Must be a finite number between -90 and 90.");
     }
     if (typeof lon !== 'number' || !isFinite(lon) || lon < -180 || lon > 180) {
-        throw new Error("Invalid longitude. Must be a finite number between -180 and 180.");
+        throw new ValidationError("Invalid longitude. Must be a finite number between -180 and 180.");
     }
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-        throw new Error("Invalid options. Provide an object with optional radiusKm, limit, and airport filters.");
+        throw new ValidationError("Invalid options. Provide an object with optional radiusKm, limit, and airport filters.");
     }
     const { radiusKm, limit, ...filters } = options;
     if (radiusKm !== undefined && (typeof radiusKm !== 'number' || !isFinite(radiusKm) || radiusKm <= 0)) {
-        throw new Error("Invalid radiusKm. Must be a positive finite number in kilometers.");
+        throw new ValidationError("Invalid radiusKm. Must be a positive finite number in kilometers.");
     }
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-        throw new Error("Invalid limit. Must be a positive integer.");
+        throw new ValidationError("Invalid limit. Must be a positive integer.");
     }
     assertFilterObject(filters);
 
@@ -3012,7 +3041,7 @@ export async function getAirportCount(filters: AirportFilters = {}): Promise<num
 export async function isAirportOperational(code: string): Promise<boolean> {
     const airport = _getAirportByCodeDirect(code);
     if (!airport) {
-        throw new Error(`Airport not found for code: ${code}`);
+        throw new AirportNotFoundError(`Airport not found for code: ${code}`, [code]);
     }
     return hasScheduledService(airport);
 }

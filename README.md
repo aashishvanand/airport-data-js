@@ -529,15 +529,46 @@ const notOperational = await isAirportOperational('SOME_SMALL_AIRPORT'); // fals
 
 ## Error Handling
 
-Query functions return promises and may throw errors for invalid input or when no data is found.
+Query functions return promises. Errors have a stable `code`, so there is no need to compare messages:
+
+| Class | `error.code` | When |
+|-------|--------------|------|
+| `AirportNotFoundError` | `AIRPORT_NOT_FOUND` | Nothing matches the code you asked for. `error.codes` lists the codes. |
+| `ValidationError` | `INVALID_ARGUMENT` | An argument has the wrong type or format, or is out of range. |
 
 ```javascript
 try {
-  const airport = await getAirportByIata('XYZ');
+  const [airport] = await getAirportByIata('XYZ');
 } catch (error) {
-  console.error(error.message); // "No data found for IATA code: XYZ"
+  if (error.code === 'AIRPORT_NOT_FOUND') {
+    console.log(`No such airport: ${error.codes.join(', ')}`);
+  } else {
+    throw error;
+  }
 }
 ```
+
+Both extend `Error`. The CommonJS, ES module and lite builds each have their own copy of the classes, so check `error.code` rather than `instanceof` if your app loads more than one.
+
+### Preparing for v5
+
+Today some functions return `null` for an unknown airport while others throw. In v5 there is one rule: **asking for a specific airport that does not exist throws `AirportNotFoundError`, and a list with no matches is `[]`.**
+
+| Functions | v4 | v5 |
+|-----------|----|----|
+| `calculateDistance`, `distanceAndBearing`, `getUtcOffset`, `getLocalTime`, `convertAirportTime`, `formatAirportTime`, `getAirportLinks` | `null` for an unknown airport | throw `AirportNotFoundError` |
+| `getAirportByCountryCode`, `getAirportByContinent`, `getLargestAirportsByContinent` | throw when nothing matches | return `[]` |
+
+Nothing changes in v4 unless you opt in. The first time each of these functions gives a result that v5 changes, it logs a deprecation warning. Switch early, or hide the warnings:
+
+```javascript
+import { setFutureFlags } from 'airport-data-js';
+
+setFutureFlags({ v5_notFound: true });  // use the v5 behaviour now
+setFutureFlags({ v5_notFound: false }); // keep the v4 behaviour, without warnings
+```
+
+The setting applies to the entry point it is imported from (`airport-data-js` or `airport-data-js/lite`).
 
 ## Examples
 
@@ -685,6 +716,7 @@ airport-data-js/
 │   ├── core.ts                   # Library source code (all functions and types)
 │   ├── index.ts                  # Full entry point: registers the full dataset
 │   ├── lite.ts                   # Lite entry point: registers the lite dataset
+│   ├── errors.ts                 # Error classes and the v5 opt-in
 │   ├── state.ts                  # Holds the dataset registered by the entry point
 │   ├── tools.ts                  # LLM tool-definition exports
 │   ├── airports.data.json        # Gzip+base64 columnar dataset (generated)

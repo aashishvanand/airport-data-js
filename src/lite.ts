@@ -11,6 +11,13 @@ import { setPayload } from './state';
 setPayload(airportsPayload);
 
 export * from './core';
+export {
+    AirportNotFoundError,
+    setFutureFlags,
+    ValidationError,
+    type AirportDataErrorCode,
+    type FutureFlags,
+} from './errors';
 export type {
     GeoJSONFeature,
     GeoJSONFeatureCollection,

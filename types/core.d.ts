@@ -362,6 +362,7 @@ export declare function getAirportByAnyCode(airportCode?: string): Promise<Airpo
  * @param countryCode - The ISO 3166-1 alpha-2 country code (e.g., 'US').
  * @returns Array of matching airport objects.
  * @throws If the country code format is invalid or no data is found.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -380,6 +381,7 @@ export declare function getAirportByCountryCode(countryCode?: string): Promise<A
  * @param continentCode - The continent code (e.g., 'AS' for Asia).
  * @returns Array of matching airport objects.
  * @throws If the continent code format is invalid or no data is found.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -445,6 +447,7 @@ export declare function getAirportsByType(type?: string, limit?: number): Promis
  * @param code1 - The IATA or ICAO code of the first airport.
  * @param code2 - The IATA or ICAO code of the second airport.
  * @returns The distance in kilometers, or null if an airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -460,6 +463,7 @@ export declare function calculateDistance(code1: string, code2: string): Promise
  * @param fromCode - The IATA or ICAO code of the departure airport.
  * @param toCode - The IATA or ICAO code of the arrival airport.
  * @returns Distance and bearings (all 0 for the same airport), or null if an airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -586,6 +590,7 @@ export declare function getAirportsByCityCode(cityCode?: string): Promise<Airpor
  * @param code - IATA or ICAO code.
  * @param date - The instant to evaluate (default: now).
  * @returns Offset in hours (e.g., -5, 5.5), or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -602,6 +607,7 @@ export declare function getUtcOffset(code: string, date?: DateInput): Promise<nu
  * @param code - IATA or ICAO code.
  * @param date - The instant to convert (default: now).
  * @returns Local time details, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -623,6 +629,7 @@ export declare function getLocalTime(code: string, date?: DateInput): Promise<Ai
  * @param toCode - IATA or ICAO code of the second airport.
  * @param date - The instant to convert (default: now).
  * @returns Local time at both airports, or null if either is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -642,6 +649,7 @@ export declare function convertAirportTime(fromCode: string, toCode: string, dat
  *   Intl.DateTimeFormat options. Defaults to `{ dateStyle: 'medium', timeStyle: 'short' }`
  *   when no date/time fields are given.
  * @returns The formatted string, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -693,6 +701,7 @@ export declare function getAirportsByTimezone(timezone?: string): Promise<Airpor
  *
  * @param code - The IATA or ICAO code of the airport.
  * @returns An object of links, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -742,6 +751,7 @@ export declare function getAirportStatsByContinent(continentCode?: string): Prom
  * @param sortBy - Sort criteria: 'runway' or 'elevation' (default: 'runway').
  * @returns Array of airports sorted by the specified criteria (descending).
  * @throws If the continent code format is invalid.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
