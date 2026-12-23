@@ -15,6 +15,8 @@
  *      OurAirports so a human can review them.
  *   6. Sets `elevation_ft` from OurAirports on every record it matches within 10 km,
  *      and clears impossible values on the rest (scripts/elevation.ts).
+ *   7. Sets `runway_length` to the longest open runway in OurAirports, keeping the current
+ *      value where it has none (scripts/runway_length.ts).
  *
  * Usage:
  *   npx tsx scripts/refresh_ourairports.ts [--csv path] [--runways path]
@@ -32,6 +34,7 @@ import { parse } from 'csv-parse/sync';
 import type { Airport } from '../src/index';
 import { continentFor, dominantContinents } from './continent';
 import { applyElevations, buildElevationIndex } from './elevation';
+import { applyRunwayLengths, createRunwayLookup, type RunwayLengthRow } from './runway_length';
 
 const OURAIRPORTS_URL = 'https://davidmegginson.github.io/ourairports-data/airports.csv';
 const RUNWAYS_URL = 'https://davidmegginson.github.io/ourairports-data/runways.csv';
@@ -79,6 +82,7 @@ const VALID_TYPES = new Set([...TYPES_ALLOWED_FOR_AUTO_ADD, 'heliport', 'seaplan
 
 /** Sanity floor for the OurAirports export; refuses a truncated or error-page download. */
 const MIN_OURAIRPORTS_ROWS = 60_000;
+const MIN_RUNWAY_ROWS = 40_000;
 const FETCH_TIMEOUT_MS = 30_000;
 const FETCH_ATTEMPTS = 3;
 
@@ -122,12 +126,6 @@ interface OARow {
     gps_code: string;
     home_link: string;
     wikipedia_link: string;
-}
-
-interface RunwayRow {
-    airport_ident: string;
-    length_ft: string;
-    closed: string;
 }
 
 export type AirportRecord = Airport & { city: string; city_code: string };
@@ -491,9 +489,12 @@ function toAsciiJson(value: unknown): string {
 
 async function main(): Promise<void> {
     const oaRows = parse(await loadText(argValue('--csv'), OURAIRPORTS_URL), { columns: true, skip_empty_lines: true }) as OARow[];
-    const runwayRows = parse(await loadText(argValue('--runways'), RUNWAYS_URL), { columns: true, skip_empty_lines: true }) as RunwayRow[];
+    const runwayRows = parse(await loadText(argValue('--runways'), RUNWAYS_URL), { columns: true, skip_empty_lines: true }) as RunwayLengthRow[];
     if (oaRows.length < MIN_OURAIRPORTS_ROWS) {
         throw new Error(`Refusing to continue: OurAirports returned ${oaRows.length} rows (expected at least ${MIN_OURAIRPORTS_ROWS}); the export is probably truncated`);
+    }
+    if (runwayRows.length < MIN_RUNWAY_ROWS) {
+        throw new Error(`Refusing to continue: OurAirports returned ${runwayRows.length} runways (expected at least ${MIN_RUNWAY_ROWS}); the export is probably truncated`);
     }
     const data = JSON.parse(fs.readFileSync(AIRPORTS_JSON, 'utf8')) as AirportRecord[];
     const beforeSnapshot = structuredClone(data);
@@ -514,13 +515,6 @@ async function main(): Promise<void> {
         const s = cityCodeByIata.get(iata);
         return s && haversine(lat, lon, s.lat, s.lon) <= MAX_MATCH_DISTANCE_KM ? s.city_code : '';
     };
-
-    const longestRunway = new Map<string, number>();
-    for (const r of runwayRows) {
-        const len = num(r.length_ft);
-        if (r.closed === '1' || len === null) continue;
-        if (len > (longestRunway.get(r.airport_ident) ?? 0)) longestRunway.set(r.airport_ident, len);
-    }
 
     const oaByCode = new Map<string, OARow>();
     const oaByIata = new Map<string, OARow>();
@@ -547,6 +541,7 @@ async function main(): Promise<void> {
         cityFilled: 0,
         cityCodeFilled: 0,
         elevation: '',
+        runwayLength: '',
     };
 
     // 1 + 2: enrich existing records
@@ -662,7 +657,7 @@ async function main(): Promise<void> {
             scheduled_service: row.scheduled_service === 'yes' ? 'TRUE' : 'FALSE',
             wikipedia: httpUrl(row.wikipedia_link),
             website: httpUrl(row.home_link),
-            runway_length: longestRunway.get(row.ident) ?? null,
+            runway_length: null, // set in step 7
             ...trackingUrls(iata, icao),
             city: cleanCity(row.municipality),
             city_code: cityCodeRows.length > 0 ? cityCodeFor(iata, lat, lon) : (CITY_CODE_OVERRIDES[iata] ?? ''),
@@ -676,6 +671,10 @@ async function main(): Promise<void> {
     // 6: elevation from OurAirports, after 3 so added records get the same rules
     const elevation = applyElevations(data, buildElevationIndex(oaRows));
     log.elevation = `updated ${elevation.updated}, filled ${elevation.filled}, cleared ${elevation.nulled}, overridden ${elevation.overridden}`;
+
+    // 7: longest open runway, also after 3
+    const runwayLength = applyRunwayLengths(data, createRunwayLookup(oaRows, runwayRows));
+    log.runwayLength = `updated ${runwayLength.updated}, filled ${runwayLength.filled}, cleared ${runwayLength.cleared}`;
 
     for (const code of EXTRA_ADDS) {
         if (!usedIata.has(code)) console.warn(`⚠️  --add ${code}: not found in OurAirports or could not be added`);
@@ -692,6 +691,7 @@ async function main(): Promise<void> {
     lines.push(`- Records: ${data.length}`);
     lines.push(`- city changed: ${log.cityFilled}, city_code changed: ${log.cityCodeFilled}`);
     lines.push(`- elevation_ft: ${log.elevation}`);
+    lines.push(`- runway_length: ${log.runwayLength}`);
     lines.push(`- anomalies: ${anomalies.ok ? 'none' : anomalies.errors.join('; ')}`);
     lines.push('', `### ${WRITE ? 'Added' : 'To add'} (${log.added.length})`, ...log.added.map(s => `- ${s}`));
     if (!AUTO_ADD) {

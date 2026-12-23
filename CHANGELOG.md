@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 🗃️ Data
 
 - **OurAirports refresh** ([#272](https://github.com/aashishvanand/airport-data-js/issues/272)): added Zaozhuang Yiyun Airport (`ZZH`/`ZSZF`), which opened in December 2026; updated 11 city names and 10 elevations.
+- **Runway lengths corrected** ([#294](https://github.com/aashishvanand/airport-data-js/issues/294)). `runway_length` was only set when an airport was added, so some values were in metres (Istanbul IST had 4,100 ft; it is 13,451), cut short (Buffalo BUF had 15 ft; it is 8,829) or from before a runway was extended. Each airport now takes its longest open runway in OurAirports: 3,340 corrected, 3,905 filled in, and 6 helipad-sized or impossible values cleared. Where OurAirports has no usable length, the current value stays. For 14 airports where OurAirports looks wrong, such as Valencia VLC (10,548 ft) and Malta MLA (11,627 ft), the length comes from Wikipedia, also in `getRunways()`.
+  - Results that use runway length change: `min_runway_ft` filters, `getLargestAirportsByContinent`, average runway lengths, and the order of some `search` and autocomplete results. For example, `search('Paris')` now starts with CDG instead of ORY.
+  - The data refresh keeps the lengths up to date, and `npm run check:duplicates` fails on lengths outside 300 to 16,500 ft (heliports can be shorter).
 
 ## [4.1.2] - 2026-12-04
 

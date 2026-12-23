@@ -12,6 +12,7 @@ import { gunzipSync } from 'node:zlib';
 import type { Airport } from '../src/index';
 import { TZ_RENAMES } from '../src/tz_renames';
 import { isPlausibleElevation, MAX_PLAUSIBLE_ELEVATION_FT, MIN_PLAUSIBLE_ELEVATION_FT } from './elevation';
+import { isPlausibleRunwayLength, MAX_PLAUSIBLE_RUNWAY_FT, MIN_PLAUSIBLE_RUNWAY_FT } from './runway_length';
 
 console.log('🔍 Validating airport dataset...\n');
 
@@ -90,6 +91,7 @@ const badCountryCode: FieldIssue[] = [];
 const badScheduledService: FieldIssue[] = [];
 const badUtc: FieldIssue[] = [];
 const badElevation: FieldIssue[] = [];
+const badRunwayLength: FieldIssue[] = [];
 const badTimezone: FieldIssue[] = [];
 const badCity: FieldIssue[] = [];
 const badCodeType: FieldIssue[] = [];
@@ -158,6 +160,10 @@ airportsData.forEach(airport => {
         && (typeof airport.elevation_ft !== 'number' || !isPlausibleElevation(airport.elevation_ft))) {
         badElevation.push({ code: label, reason: `elevation_ft=${JSON.stringify(airport.elevation_ft)}` });
     }
+    if (airport.runway_length !== null && airport.runway_length !== undefined
+        && (typeof airport.runway_length !== 'number' || !isPlausibleRunwayLength(airport.runway_length, airport.type))) {
+        badRunwayLength.push({ code: label, reason: `runway_length=${JSON.stringify(airport.runway_length)}` });
+    }
 
     if (!isValidTimeZone(airport.time)) {
         badTimezone.push({ code: label, reason: `time=${JSON.stringify(airport.time)}` });
@@ -213,6 +219,7 @@ reportIssues('Country code format', badCountryCode);
 reportIssues('scheduled_service value (must be "TRUE" or "FALSE")', badScheduledService);
 reportIssues('utc field (must be numeric)', badUtc);
 reportIssues(`elevation_ft (must be ${MIN_PLAUSIBLE_ELEVATION_FT} to ${MAX_PLAUSIBLE_ELEVATION_FT} ft or null)`, badElevation);
+reportIssues(`runway_length (must be ${MIN_PLAUSIBLE_RUNWAY_FT} to ${MAX_PLAUSIBLE_RUNWAY_FT} ft or null; heliports can be shorter)`, badRunwayLength);
 reportIssues('IANA timezone (time field)', badTimezone);
 reportIssues('city / city_code fields', badCity);
 reportIssues('iata/icao field type (must be strings)', badCodeType);

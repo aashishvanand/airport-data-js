@@ -552,7 +552,7 @@ const runways = await getRunways('LHR');
 // ]
 ```
 
-`surface_type` is one of `asphalt`, `concrete`, `paved` (a mix, or not specified further), `gravel`, `grass`, `dirt`, `water`, `ice`, `other` or `unknown`. Closed runways are included; filter on `closed` to leave them out. Lengths come straight from OurAirports and can differ from an airport's `runway_length`.
+`surface_type` is one of `asphalt`, `concrete`, `paved` (a mix, or not specified further), `gravel`, `grass`, `dirt`, `water`, `ice`, `other` or `unknown`. Closed runways are included; filter on `closed` to leave them out. The first open runway matches the airport's `runway_length`, except for helipads and implausible lengths, which `runway_length` leaves out.
 
 ## Error Handling
 
