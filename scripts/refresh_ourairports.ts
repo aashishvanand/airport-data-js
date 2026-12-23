@@ -3,7 +3,7 @@
  *
  * What it does:
  *   1. Fills `city` (OurAirports `municipality`) and `city_code` (IATA metro/city
- *      code from data_source/seatsaero_new.json) on every record.
+ *      code from data_source/city_codes.json) on every record.
  *   2. Sets the IATA code on existing records whose IATA is empty when OurAirports
  *      has one for the same ICAO and the code is not already used.
  *   3. Adds airports whose IATA code is missing from the dataset when they have
@@ -38,7 +38,7 @@ const RUNWAYS_URL = 'https://davidmegginson.github.io/ourairports-data/runways.c
 
 const ROOT = path.join(__dirname, '..');
 const AIRPORTS_JSON = path.join(ROOT, 'data/airports.json');
-const SEATSAERO_JSON = path.join(ROOT, 'data_source/seatsaero_new.json');
+const CITY_CODES_JSON = path.join(ROOT, 'data_source/city_codes.json');
 
 /** IATA metro assignments that the city-code source is missing (keyed by airport IATA). */
 const CITY_CODE_OVERRIDES: Record<string, string> = {
@@ -498,20 +498,20 @@ async function main(): Promise<void> {
     const data = JSON.parse(fs.readFileSync(AIRPORTS_JSON, 'utf8')) as AirportRecord[];
     const beforeSnapshot = structuredClone(data);
 
-    const seatsaero = fs.existsSync(SEATSAERO_JSON)
-        ? (JSON.parse(fs.readFileSync(SEATSAERO_JSON, 'utf8')) as Array<{ iata: string; city_code: string; latitude: string; longitude: string }>)
+    const cityCodeRows = fs.existsSync(CITY_CODES_JSON)
+        ? (JSON.parse(fs.readFileSync(CITY_CODES_JSON, 'utf8')) as Array<{ iata: string; city_code: string; latitude: string; longitude: string }>)
         : [];
-    const seatsaeroByIata = new Map<string, { city_code: string; lat: number; lon: number }>();
-    for (const s of seatsaero) {
+    const cityCodeByIata = new Map<string, { city_code: string; lat: number; lon: number }>();
+    for (const s of cityCodeRows) {
         if (s.iata && /^[A-Z]{3}$/.test(s.city_code || '')) {
-            seatsaeroByIata.set(s.iata, { city_code: s.city_code, lat: Number(s.latitude), lon: Number(s.longitude) });
+            cityCodeByIata.set(s.iata, { city_code: s.city_code, lat: Number(s.latitude), lon: Number(s.longitude) });
         }
     }
     /** City code for an IATA code at a location; ignores source records for a different airport that reuses the code. */
     const cityCodeFor = (iata: string, lat: number, lon: number): string => {
         if (!iata) return '';
         if (CITY_CODE_OVERRIDES[iata]) return CITY_CODE_OVERRIDES[iata];
-        const s = seatsaeroByIata.get(iata);
+        const s = cityCodeByIata.get(iata);
         return s && haversine(lat, lon, s.lat, s.lon) <= MAX_MATCH_DISTANCE_KM ? s.city_code : '';
     };
 
@@ -594,7 +594,7 @@ async function main(): Promise<void> {
 
     function setCityCode(airport: AirportRecord): void {
         // data_source/ is not in git; without the city-code source (e.g. in CI) keep existing values.
-        if (seatsaero.length === 0) {
+        if (cityCodeRows.length === 0) {
             airport.city_code = CITY_CODE_OVERRIDES[airport.iata] ?? airport.city_code ?? '';
             return;
         }
@@ -665,7 +665,7 @@ async function main(): Promise<void> {
             runway_length: longestRunway.get(row.ident) ?? null,
             ...trackingUrls(iata, icao),
             city: cleanCity(row.municipality),
-            city_code: seatsaero.length > 0 ? cityCodeFor(iata, lat, lon) : (CITY_CODE_OVERRIDES[iata] ?? ''),
+            city_code: cityCodeRows.length > 0 ? cityCodeFor(iata, lat, lon) : (CITY_CODE_OVERRIDES[iata] ?? ''),
         };
         data.push(record);
         usedIata.add(iata);

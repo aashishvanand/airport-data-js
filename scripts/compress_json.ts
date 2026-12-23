@@ -23,7 +23,7 @@ const SCHEMA_VERSION = 1;
 const DATASET_SOURCES = [
     'https://davidmegginson.github.io/ourairports-data/airports.csv',
     'https://davidmegginson.github.io/ourairports-data/runways.csv',
-    'seatsaero (city_code enrichment)',
+    'additional city_code enrichment and manual corrections',
 ];
 
 function toColumns(records: Array<Record<string, unknown>>): Record<string, unknown[]> {
