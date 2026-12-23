@@ -566,6 +566,11 @@ describe('Input validation and edge cases', () => {
         expect(await dst('GDT', '2018-11-04T05:59:59Z')).toBe(true);
         expect(await dst('GDT', '2018-11-04T06:00:00Z')).toBe(false);
         expect(await dst('GDT', '2018-11-15T12:00:00Z')).toBe(false);
+        // Punta Arenas: permanent UTC-3 since December 2016, which Intl still calls "Chile Summer Time".
+        expect(await dst('DPB', '2020-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('DPB', '2020-07-15T12:00:00Z')).toBe(false);
+        // Famagusta: UTC+3 from September 2016 to October 2017 was standard time.
+        expect(await dst('ECN', '2016-12-03T12:00:00Z')).toBe(false);
     });
 
     test('code lookups accept lowercase and padded input', async () => {

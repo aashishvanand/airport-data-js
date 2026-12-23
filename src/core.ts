@@ -1741,19 +1741,21 @@ function holdsUntilNextYear(timeZone: string, instant: Date, year: number, offse
  * Whether an instant is shifted from its zone's standard offset at that moment.
  *
  * The Intl API does not expose a zone's base/standard offset, so this combines:
- * 1. Explicit daylight/summer zone names (e.g. Grand Turk after switching to EDT in 2018).
+ * 1. Explicit daylight/summer zone names (e.g. Grand Turk after switching to EDT in 2018),
+ *    unless the offset never changes that year: Intl names some permanent offsets that way
+ *    (Punta Arenas has been "Chile Summer Time" all year since 2017).
  * 2. The lower of the mid-January and mid-July offsets as the year's baseline standard,
  *    which handles both hemispheres and negative DST such as Morocco's Ramadan shift.
  * 3. Standard-offset continuity across year boundaries: an offset carried continuously
  *    from a constant previous year is the old standard (Almaty Jan–Feb 2024, Juba Jan 2021,
  *    Grand Turk Jan–Mar 2018, Moscow Oct 2014); a new offset held through the rest of the
  *    year is the new standard when backward and matching next year's baseline (Grand Turk
- *    Nov 2018, Moscow Oct 2014, Morocco Oct 2026) or forward and constant through next year
+ *    Nov 2018, Moscow Oct 2014, Morocco Oct 2026) or forward and matching next year's January and July
  *    (Moscow 2011, Turkey after Sep 2016).
  * @private
  */
 function isDaylightSaving(timeZone: string, instant: Date, year: number, offset: number): boolean {
-    if (hasDaylightName(timeZone, instant)) return true;
+    if (hasDaylightName(timeZone, instant) && constantYearOffset(timeZone, year) === null) return true;
     const [jan, jul] = yearOffsets(timeZone, year);
     const standard = Math.min(jan, jul);
     if (offset === standard) return false;
@@ -1764,7 +1766,7 @@ function isDaylightSaving(timeZone: string, instant: Date, year: number, offset:
         const [nextJan, nextJul] = yearOffsets(timeZone, year + 1);
         const nextStandard = Math.min(nextJan, nextJul);
         if (offset < standard && nextStandard === offset) return false;
-        if (offset > standard && constantYearOffset(timeZone, year + 1) === offset) return false;
+        if (offset > standard && nextJan === offset && nextJul === offset) return false;
     }
     return true;
 }
