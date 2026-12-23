@@ -1665,13 +1665,14 @@ function zonedParts(timeZone: string, date: Date) {
 }
 
 /**
- * UTC offsets (minutes) on 1 January and 1 July of a year.
+ * UTC offsets (minutes) on 15 January and 15 July of a year.
+ * Mid-month avoids New Year's Day midnight transitions (e.g. Africa/Sao_Tome on 2018-01-01T01:00Z).
  * @private
  */
 function yearOffsets(timeZone: string, year: number): [number, number] {
     const at = (month: number) => {
         const d = new Date(0);
-        d.setUTCFullYear(year, month, 1);
+        d.setUTCFullYear(year, month, 15);
         return zonedParts(timeZone, d).offsetMinutes;
     };
     return [at(0), at(6)];
@@ -1695,6 +1696,51 @@ function hasDaylightName(timeZone: string, instant: Date): boolean {
 }
 
 /**
+ * If a zone keeps a single offset throughout `year` (sampled on 1 Jan 12:00Z, the 1st and
+ * 15th of each month, and 31 Dec 12:00Z), returns that offset in minutes; otherwise null.
+ * @private
+ */
+function constantYearOffset(timeZone: string, year: number): number | null {
+    const jan1 = new Date(0);
+    jan1.setUTCFullYear(year, 0, 1);
+    jan1.setUTCHours(12);
+    const first = zonedParts(timeZone, jan1).offsetMinutes;
+    for (let month = 0; month < 12; month++) {
+        for (const day of [1, 15]) {
+            if (month === 0 && day === 1) continue;
+            const d = new Date(0);
+            d.setUTCFullYear(year, month, day);
+            if (zonedParts(timeZone, d).offsetMinutes !== first) return null;
+        }
+    }
+    const dec31 = new Date(0);
+    dec31.setUTCFullYear(year, 11, 31);
+    dec31.setUTCHours(12);
+    return zonedParts(timeZone, dec31).offsetMinutes === first ? first : null;
+}
+
+/**
+ * Whether a zone keeps `offset` from 1 January (12:00Z) of `year` up to `instant`.
+ * @private
+ */
+function holdsSinceStartOfYear(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    const jan1 = new Date(0);
+    jan1.setUTCFullYear(year, 0, 1);
+    jan1.setUTCHours(12);
+    if (jan1.getTime() < instant.getTime() && zonedParts(timeZone, jan1).offsetMinutes !== offset) return false;
+    for (let month = 0; month < 12; month++) {
+        for (const day of [1, 15]) {
+            if (month === 0 && day === 1) continue;
+            const d = new Date(0);
+            d.setUTCFullYear(year, month, day);
+            if (d.getTime() >= instant.getTime()) return true;
+            if (zonedParts(timeZone, d).offsetMinutes !== offset) return false;
+        }
+    }
+    return true;
+}
+
+/**
  * Whether a zone keeps `offset` from `instant` to 1 January of the next year, checked on
  * the 1st and 15th of each remaining month. A temporary shift such as Morocco's Ramadan
  * change (about a month) ends before then; a permanent change of the standard does not.
@@ -1712,28 +1758,35 @@ function holdsUntilNextYear(timeZone: string, instant: Date, year: number, offse
 }
 
 /**
- * Whether an instant is shifted from its zone's standard offset.
+ * Whether an instant is shifted from its zone's standard offset at that moment.
  *
- * The standard offset is the lower of the January/July offsets, which works in both
- * hemispheres and counts a temporary backward shift (Morocco's Ramadan change, a
- * negative DST) as DST.
- *
- * A permanent change of the standard offset is not DST. When the new offset holds from
- * the instant through all of the next year: a backward change is the new standard (Moscow, October 2014;
- * Morocco, October 2026); a forward one asks the zone's name, which tells a DST period
- * later made permanent (Turkey, summer 2016) from a new standard (Turkey after
- * September 2016, Moscow 2011). Same rule as airport-data-python.
+ * The Intl API does not expose a zone's base/standard offset, so this combines:
+ * 1. Explicit daylight/summer zone names (e.g. Grand Turk after switching to EDT in 2018),
+ *    unless the offset never changes that year: Intl names some permanent offsets that way
+ *    (Punta Arenas has been "Chile Summer Time" all year since 2017).
+ * 2. The lower of the mid-January and mid-July offsets as the year's baseline standard,
+ *    which handles both hemispheres and negative DST such as Morocco's Ramadan shift.
+ * 3. Standard-offset continuity across year boundaries: an offset carried continuously
+ *    from a constant previous year is the old standard (Almaty Jan–Feb 2024, Juba Jan 2021,
+ *    Grand Turk Jan–Mar 2018, Moscow Oct 2014); a new offset held through the rest of the
+ *    year is the new standard when backward and matching next year's baseline (Grand Turk
+ *    Nov 2018, Moscow Oct 2014, Morocco Oct 2026) or forward and matching next year's January and July
+ *    (Moscow 2011, Turkey after Sep 2016).
  * @private
  */
 function isDaylightSaving(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    if (hasDaylightName(timeZone, instant) && constantYearOffset(timeZone, year) === null) return true;
     const [jan, jul] = yearOffsets(timeZone, year);
     const standard = Math.min(jan, jul);
     if (offset === standard) return false;
-    if (year < 9999) {
+    if (year > 1 && constantYearOffset(timeZone, year - 1) === offset && holdsSinceStartOfYear(timeZone, instant, year, offset)) {
+        return false;
+    }
+    if (year < 9999 && holdsUntilNextYear(timeZone, instant, year, offset)) {
         const [nextJan, nextJul] = yearOffsets(timeZone, year + 1);
-        if (nextJan === offset && nextJul === offset && holdsUntilNextYear(timeZone, instant, year, offset)) {
-            return offset > standard && hasDaylightName(timeZone, instant);
-        }
+        const nextStandard = Math.min(nextJan, nextJul);
+        if (offset < standard && nextStandard === offset) return false;
+        if (offset > standard && nextJan === offset && nextJul === offset) return false;
     }
     return true;
 }

@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tool schemas match the API better:** `search` now lists `types` and `fuzzy`. `findAirports`, `findNearestAirport` and `getAirportCount` share one filter set (`country_code`, `continent`, `type`, `has_scheduled_service`, `min_runway_ft`, `time`, `city_code`).
 - **Filter objects are checked before use:** `getAirportCount([])`, `getAirportCount(null)` and `findNearestAirport(lat, lon, [])` throw `Invalid filters` instead of returning the total, ignoring the array, or a raw `TypeError`.
 - **`getAirportsByCity` rejects names over 100 characters.**
+- **`getLocalTime().isDst` handles years when a zone's standard offset changes partway through** ([#240](https://github.com/aashishvanand/airport-data-js/issues/240)). Almaty (Jan–Feb 2024), Juba (Jan 2021), and São Tomé (2018) no longer report as DST, and Grand Turk (2018) correctly marks summer `-04:00` (EDT) as DST and winter `-05:00` (EST) / Jan–Mar `-04:00` (AST) as standard. Morocco's Ramadan shift remains DST and Moscow after October 2014 remains standard.
 
 ## [4.1.2] - 2026-12-04
 
