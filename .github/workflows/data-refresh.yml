@@ -139,6 +139,7 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
         run: |
           npm run generate:compressed
+          npm run refresh:runways
           npm run check:duplicates
           npm run build
           npm test
@@ -152,7 +153,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
-          git add data/airports.json src/airports.data.json src/airports.lite.data.json
+          git add data/airports.json src/airports.data.json src/airports.lite.data.json src/runways.data.json
           git commit -m "chore(data): OurAirports refresh $(date -u +%Y-%m-%d)"
           git push --force origin "$BRANCH"
           {
