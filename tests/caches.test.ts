@@ -41,6 +41,12 @@ describe('formatAirportTime caching (#251)', () => {
         for (let i = 0; i < cases.length; i++) expect(await lib.formatAirportTime(...cases[i])).toBe(first[i]);
     });
 
+    test('NaN and Infinity are told apart', async () => {
+        const format = (hour12: number) => lib.formatAirportTime('LHR', { date, hour: 'numeric', hour12: hour12 as any });
+        expect(await format(NaN)).toBe(await lib.formatAirportTime('LHR', { date, hour: 'numeric', hour12: false }));
+        expect(await format(Infinity)).toBe(await lib.formatAirportTime('LHR', { date, hour: 'numeric', hour12: true }));
+    });
+
     test('Intl.Locale objects are told apart', async () => {
         const format = (tag: string) => lib.formatAirportTime('CDG', { date, dateStyle: 'full', locale: new Intl.Locale(tag) as any });
         expect(await format('fr-FR')).toContain('juillet');

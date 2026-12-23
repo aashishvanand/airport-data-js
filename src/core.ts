@@ -1,4 +1,5 @@
 import { BoundedCache } from './bounded_cache';
+import { hasLocalScript, localAirportNames, localCityCodes, localLength, normalizeLocal } from './local_names';
 import { SearchIndex } from './search_index';
 import { ungzip } from 'pako';
 import {
@@ -620,6 +621,17 @@ function normalizeText(value: string): string {
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-z0-9]+/g, ' ')
         .trim();
+}
+
+/**
+ * Throws unless a query has at least 2 letters or digits, in any script.
+ * @private
+ */
+function assertSearchable(query: string): void {
+    const length = hasLocalScript(query) ? localLength(normalizeLocal(query)) : normalizeText(query).length;
+    if (length < 2) {
+        throw new Error("Search query must contain at least 2 letters or digits.");
+    }
 }
 
 /**
@@ -1288,10 +1300,19 @@ export async function searchByName(query: string = ''): Promise<Airport[]> {
     if (query.length > 100) {
         throw new Error("Search query must not exceed 100 characters.");
     }
-    const normalizedQuery = normalizeText(query);
-    if (normalizedQuery.length < 2) {
-        throw new Error("Search query must contain at least 2 Latin letters or digits.");
+    assertSearchable(query);
+    if (hasLocalScript(query)) {
+        const localQuery = normalizeLocal(query);
+        const results: Airport[] = [];
+        for (const [code, names] of localAirportNames()) {
+            const airport = names.some(name => name.includes(localQuery)) ? airportWithLocalNames(code) : undefined;
+            if (airport) results.push(airport);
+        }
+        const index = getAirportIndex();
+        if (results.length > 0) return copyAirports(results.sort((a, b) => index.get(a)! - index.get(b)!));
     }
+    const normalizedQuery = normalizeText(query);
+    if (normalizedQuery.length < 2) return [];
     const keys = getSearchKeys();
     const results = getData().filter((_, i) => keys[i].name.includes(normalizedQuery));
     return copyAirports(results);
@@ -1602,6 +1623,63 @@ const MATCH_SCORES: Record<SearchMatchType, number> = {
     fuzzy: 1000,
 };
 
+/** Airports with a city code, or the airport with that IATA code if there are none. @private */
+function airportsOfCity(code: string): Airport[] {
+    return getCityCodeIndex().get(code) ?? getIataIndex().get(code) ?? [];
+}
+
+/** The airport for a code in {@link localAirportNames}, if this dataset has it (lite may not). @private */
+function airportWithLocalNames(code: string): Airport | undefined {
+    return (code.length === 3 ? getIataIndex() : getIcaoIndex()).get(code)?.[0];
+}
+
+/**
+ * Ranked search for a query with non-Latin letters, against city and airport names in
+ * their own scripts. Scores use the same tiers as {@link _search}. Every match is returned.
+ * @private
+ */
+function _searchLocalNames(query: string, passes: (airport: Airport) => boolean): Array<{ airport: Airport; score: number; matchType: SearchMatchType }> {
+    const q = normalizeLocal(query);
+    if (localLength(q) < 2) return [];
+    const words = q.split(' ');
+    const data = getData();
+    const index = getAirportIndex();
+    const importance = getImportanceScores();
+    const best = new Map<number, { airport: Airport; score: number; matchType: SearchMatchType }>();
+    const add = (airport: Airport, tier: number, matchType: SearchMatchType): void => {
+        if (!passes(airport)) return;
+        const i = index.get(airport)!;
+        const score = tier + importance[i];
+        const known = best.get(i);
+        if (!known || known.score < score) best.set(i, { airport, score, matchType });
+    };
+
+    for (const [name, codes] of localCityCodes()) {
+        if (!name.startsWith(q)) continue;
+        for (const code of codes) {
+            for (const airport of airportsOfCity(code)) {
+                add(airport, name === q ? MATCH_SCORES.city : 7000, 'city');
+            }
+        }
+    }
+
+    const keys = getSearchKeys();
+    for (const [code, names] of localAirportNames()) {
+        const airport = airportWithLocalNames(code);
+        if (!airport) continue;
+        if (names.some(name => name.startsWith(q))) {
+            add(airport, 6500, 'name');
+        } else {
+            // Every word must appear, in the local or the Latin names ("東京 Haneda").
+            const key = keys[index.get(airport)!];
+            const text = [...names, key.name, key.city].join('\n');
+            if (words.every(word => text.includes(word))) add(airport, 4000, 'name');
+        }
+    }
+
+    return [...best].sort(([a, x], [b, y]) => y.score - x.score || a - b).map(([, entry]) => entry);
+}
+
 /**
  * With fewer rows than this left by the country and type filters, scoring them all is
  * cheaper than looking up candidates in the whole dataset.
@@ -1633,6 +1711,17 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
     const allowFuzzy = options.fuzzy !== false;
     const typeFilter = options.types && options.types.length > 0 ? new Set(options.types.map(t => t.trim().toLowerCase())) : null;
 
+    const passes = (airport: Airport): boolean =>
+        !(options.scheduledOnly && !hasScheduledService(airport)) &&
+        !(typeFilter && !typeFilter.has((airport.type || '').toLowerCase())) &&
+        !(options.country_code && airport.country_code !== options.country_code);
+
+    if (hasLocalScript(query)) {
+        const local = _searchLocalNames(query, passes);
+        if (local.length > 0) return local.slice(0, limit);
+        // Otherwise use the Latin part of a mixed query ("ท่าอากาศยาน Phuket"), if any.
+    }
+
     const q = normalizeText(query);
     if (q.length < 2) return [];
     const upper = query.trim().toUpperCase();
@@ -1643,10 +1732,6 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
     const keys = getSearchKeys();
     const scores = getImportanceScores();
     const scored: Array<{ airport: Airport; score: number; matchType: SearchMatchType; i: number }> = [];
-    const passes = (airport: Airport): boolean =>
-        !(options.scheduledOnly && !hasScheduledService(airport)) &&
-        !(typeFilter && !typeFilter.has((airport.type || '').toLowerCase())) &&
-        !(options.country_code && airport.country_code !== options.country_code);
     const matchedCityCodes = new Set<string>(cityAliases(q));
 
     // Multi-word typos ("john f kenedy"): every query word must match some name word,
@@ -1809,6 +1894,8 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
  * city prefix > name prefix > name word prefix > substring > typo-tolerant match.
  * Within each tier, large airports with scheduled service rank first.
  * Matching is case- and accent-insensitive ("zurich" finds "Zürich").
+ * Names in other scripts work for major cities ("東京", "Москва") and for several hundred
+ * airports ("羽田空港"), without typo tolerance.
  *
  * @param query - Search text (2-100 characters): a code, a city, or part of a name.
  * @param options - Optional limit and filters.
@@ -1833,10 +1920,7 @@ export async function search(query: string = '', options: SearchOptions = {}): P
     if (query.length > 100) {
         throw new Error("Search query must not exceed 100 characters.");
     }
-    const normalizedQuery = normalizeText(query);
-    if (normalizedQuery.length < 2) {
-        throw new Error("Search query must contain at least 2 Latin letters or digits.");
-    }
+    assertSearchable(query);
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
         throw new Error("Invalid options. Provide an object with optional limit, scheduledOnly, types, country_code, and fuzzy fields.");
     }
@@ -1873,7 +1957,8 @@ export async function search(query: string = '', options: SearchOptions = {}): P
 /**
  * Finds airports serving a city. Case- and accent-insensitive exact match on the city name,
  * ordered with major scheduled-service airports first. Common former and alternative names
- * are recognized ("Bombay", "Bangalore", "Peking", "Athens", "Roma").
+ * are recognized ("Bombay", "Bangalore", "Peking", "Athens", "Roma"), as are the names of
+ * major cities in other scripts ("東京", "Москва", "دبي").
  *
  * Note that some airports list the municipality they sit in rather than the metro area they
  * serve (e.g., EWR is "Newark"). Use {@link getAirportsByCityCode} for metro-area lookups.
@@ -1889,13 +1974,14 @@ export async function search(query: string = '', options: SearchOptions = {}): P
  * ```
  */
 export async function getAirportsByCity(city: string = ''): Promise<Airport[]> {
-    if (typeof city !== 'string' || city.length > 100 || normalizeText(city).length === 0) {
+    if (typeof city !== 'string' || city.length > 100 || (normalizeText(city).length === 0 && !hasLocalScript(city))) {
         throw new Error("City must be a non-empty string of at most 100 characters.");
     }
     const key = normalizeText(city);
     const results = new Set(getCityIndex().get(key) || []);
-    for (const code of cityAliases(key)) {
-        for (const airport of getCityCodeIndex().get(code) || []) results.add(airport);
+    const localCodes = hasLocalScript(city) ? localCityCodes().get(normalizeLocal(city)) ?? [] : [];
+    for (const code of [...cityAliases(key), ...localCodes]) {
+        for (const airport of airportsOfCity(code)) results.add(airport);
     }
     return copyAirports(sortByImportance([...results]));
 }
@@ -2127,14 +2213,15 @@ const localeFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_FO
 
 /**
  * A formatter for these options, cached when the locale and every option are plain values.
- * Objects such as `Intl.Locale` have no reliable cache key, so they get a new formatter.
+ * Objects such as `Intl.Locale`, and NaN or Infinity, which JSON turns into null, have no
+ * reliable cache key, so they get a new formatter.
  * @private
  */
 function localeFormatter(locale: string | string[], options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
     const create = () => new Intl.DateTimeFormat(locale, options);
     const locales = Array.isArray(locale) ? locale : [locale];
     const cacheable = locales.every(l => typeof l === 'string')
-        && Object.values(options).every(v => v === undefined || ['string', 'number', 'boolean'].includes(typeof v));
+        && Object.values(options).every(v => v === undefined || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v));
     return cacheable ? localeFormatterCache.getOrCreate(JSON.stringify([locale, options]), create) : create();
 }
 

@@ -71,6 +71,7 @@
     "build:esm": "npm run build:payload && webpack --config webpack.esm.cjs",
     "build:esm-types": "tsx scripts/build_esm_types.ts",
     "refresh:data": "tsx scripts/refresh_ourairports.ts",
+    "refresh:local-names": "tsx scripts/build_local_names.ts",
     "upgrade:https": "tsx scripts/upgrade_https.ts"
   },
   "repository": {
