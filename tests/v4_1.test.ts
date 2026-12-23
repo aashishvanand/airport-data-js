@@ -908,6 +908,12 @@ describe('Reassigned airport codes', () => {
         expect(nouzha.flightradar24_url).toBe('');
     });
 
+    test('Zaozhuang Yiyun (opened December 2026) is included (#272)', async () => {
+        const [zzh]: Airport[] = await lib.getAirportByIata('ZZH');
+        expect(zzh).toMatchObject({ icao: 'ZSZF', country_code: 'CN', time: 'Asia/Shanghai', city: 'Zaozhuang', runway_length: 8530 });
+        expect(await lib.isAirportOperational('ZSZF')).toBe(true);
+    });
+
     test('Manas keeps its new BSZ/FRU-context codes', async () => {
         const [bsz]: Airport[] = await lib.getAirportByIata('BSZ');
         expect(bsz.icao).toBe('UCFM');

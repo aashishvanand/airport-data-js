@@ -1074,7 +1074,7 @@
     "flightradar24_url": "https://www.flightradar24.com/airport/ABW",
     "radarbox_url": "",
     "flightaware_url": "",
-    "city": "",
+    "city": "Abau",
     "city_code": "ABW"
   },
   {
@@ -37316,7 +37316,7 @@
     "flightradar24_url": "https://www.flightradar24.com/airport/CXJ",
     "radarbox_url": "https://www.radarbox.com/airport/SBCX",
     "flightaware_url": "https://www.flightaware.com/live/airport/SBCX",
-    "city": "Caxias Do Sul",
+    "city": "Caxias do Sul",
     "city_code": "CXJ"
   },
   {
@@ -41004,7 +41004,7 @@
     "airport": "Divinopolis Airport",
     "latitude": -20.174218,
     "longitude": -44.872915,
-    "elevation_ft": 2608,
+    "elevation_ft": 2623,
     "type": "small_airport",
     "scheduled_service": "FALSE",
     "wikipedia": "https://pt.wikipedia.org/wiki/Aeroporto_de_Divin%C3%B3polis",
@@ -51788,7 +51788,7 @@
     "airport": "Fakarava Airport",
     "latitude": -16.053485,
     "longitude": -145.652245,
-    "elevation_ft": 13,
+    "elevation_ft": 15,
     "type": "medium_airport",
     "scheduled_service": "TRUE",
     "wikipedia": "https://en.wikipedia.org/wiki/Fakarava_Airport",
@@ -52536,7 +52536,7 @@
     "airport": "Ferkessedougou Airport",
     "latitude": 9.6,
     "longitude": -5.2,
-    "elevation_ft": 1020,
+    "elevation_ft": 1102,
     "type": "small_airport",
     "scheduled_service": "FALSE",
     "wikipedia": "https://en.wikipedia.org/wiki/Ferkess%C3%A9dougou_Airport",
@@ -52545,7 +52545,7 @@
     "flightradar24_url": "https://www.flightradar24.com/airport/FEK",
     "radarbox_url": "https://www.radarbox.com/airport/DIFK",
     "flightaware_url": "https://www.flightaware.com/live/airport/DIFK",
-    "city": "",
+    "city": "Ferkess\u00e9dougou",
     "city_code": "FEK"
   },
   {
@@ -130339,7 +130339,7 @@
     "flightradar24_url": "https://www.flightradar24.com/airport/OAM",
     "radarbox_url": "https://www.radarbox.com/airport/NZOU",
     "flightaware_url": "https://www.flightaware.com/live/airport/NZOU",
-    "city": "",
+    "city": "Oamaru",
     "city_code": "OAM"
   },
   {
@@ -130955,7 +130955,7 @@
     "flightradar24_url": "https://www.flightradar24.com/airport/OCM",
     "radarbox_url": "https://www.radarbox.com/airport/YBGD",
     "flightaware_url": "https://www.flightaware.com/live/airport/YBGD",
-    "city": "",
+    "city": "Brockman 4 mine",
     "city_code": "OCM"
   },
   {
@@ -134366,7 +134366,7 @@
     "flightradar24_url": "https://www.flightradar24.com/airport/OOD",
     "radarbox_url": "https://www.radarbox.com/airport/YKDD",
     "flightaware_url": "https://www.flightaware.com/live/airport/YKDD",
-    "city": "Koodaideri Mine",
+    "city": "Gudai Darri Mine",
     "city_code": "OOD"
   },
   {
@@ -155614,7 +155614,7 @@
     "airport": "Bad Voslau Airport",
     "latitude": 47.96474,
     "longitude": 16.260568,
-    "elevation_ft": 765,
+    "elevation_ft": 767,
     "type": "small_airport",
     "scheduled_service": "FALSE",
     "wikipedia": "https://en.wikipedia.org/wiki/V%C3%B6slau_Airfield",
@@ -160916,7 +160916,7 @@
     "airport": "Shakhrisabz Airport",
     "latitude": 39.03,
     "longitude": 66.775556,
-    "elevation_ft": 1900,
+    "elevation_ft": 1940,
     "type": "small_airport",
     "scheduled_service": "FALSE",
     "wikipedia": "",
@@ -247778,7 +247778,7 @@
     "airport": "Fazenda Agroprudente Airport",
     "latitude": -10.9019,
     "longitude": -56.6131,
-    "elevation_ft": 1096,
+    "elevation_ft": 1129,
     "type": "small_airport",
     "scheduled_service": "FALSE",
     "wikipedia": "",
@@ -284343,7 +284343,7 @@
     "airport": "Lyubytino Airstrip",
     "latitude": 58.8026,
     "longitude": 33.3734,
-    "elevation_ft": null,
+    "elevation_ft": 243,
     "type": "small_airport",
     "scheduled_service": "FALSE",
     "wikipedia": "",
@@ -334540,7 +334540,7 @@
     "airport": "Langenlebarn Mil",
     "latitude": 48.316667,
     "longitude": 16.116667,
-    "elevation_ft": 574,
+    "elevation_ft": 576,
     "type": "medium_airport",
     "scheduled_service": "TRUE",
     "wikipedia": "",
@@ -361301,7 +361301,7 @@
     "flightradar24_url": "",
     "radarbox_url": "https://www.radarbox.com/airport/LFIT",
     "flightaware_url": "https://www.flightaware.com/live/airport/LFIT",
-    "city": "",
+    "city": "Bourg-Saint-Bernard, Haute-Garonne",
     "city_code": ""
   },
   {
@@ -367496,7 +367496,7 @@
     "airport": "Pinkafeld",
     "latitude": 47.430556,
     "longitude": 16.219444,
-    "elevation_ft": 1339,
+    "elevation_ft": 1332,
     "type": "medium_airport",
     "scheduled_service": "TRUE",
     "wikipedia": "",
@@ -373753,7 +373753,7 @@
     "flightradar24_url": "",
     "radarbox_url": "https://www.radarbox.com/airport/LFIL",
     "flightaware_url": "https://www.flightaware.com/live/airport/LFIL",
-    "city": "",
+    "city": "Rion-des-Landes, Landes",
     "city_code": ""
   },
   {
@@ -382223,7 +382223,7 @@
     "flightradar24_url": "",
     "radarbox_url": "https://www.radarbox.com/airport/CNA9",
     "flightaware_url": "https://www.flightaware.com/live/airport/CNA9",
-    "city": "Arioch",
+    "city": "Ardoch",
     "city_code": ""
   },
   {
@@ -390803,7 +390803,7 @@
     "flightradar24_url": "",
     "radarbox_url": "https://www.radarbox.com/airport/CNB7",
     "flightaware_url": "https://www.flightaware.com/live/airport/CNB7",
-    "city": "",
+    "city": "Moosonee",
     "city_code": ""
   },
   {
@@ -392466,7 +392466,7 @@
     "airport": "Cardiff Heliport",
     "latitude": 51.4675,
     "longitude": -3.1375,
-    "elevation_ft": null,
+    "elevation_ft": 39,
     "type": "medium_airport",
     "scheduled_service": "TRUE",
     "wikipedia": "",
@@ -395181,7 +395181,7 @@
     "flightradar24_url": "",
     "radarbox_url": "https://www.radarbox.com/airport/CST7",
     "flightaware_url": "https://www.flightaware.com/live/airport/CST7",
-    "city": "St-Lambert-De-Lauzon",
+    "city": "St-Lambert-de-Lauzon",
     "city_code": ""
   },
   {
@@ -412914,6 +412914,28 @@
     "radarbox_url": "https://www.radarbox.com/airport/ZWLK",
     "flightaware_url": "https://www.flightaware.com/live/airport/ZWLK",
     "city": "Barkol",
+    "city_code": ""
+  },
+  {
+    "iata": "ZZH",
+    "icao": "ZSZF",
+    "time": "Asia/Shanghai",
+    "utc": 8,
+    "country_code": "CN",
+    "continent": "AS",
+    "airport": "Zaozhuang Yiyun Airport",
+    "latitude": 34.9074,
+    "longitude": 117.408,
+    "elevation_ft": 629,
+    "type": "small_airport",
+    "scheduled_service": "TRUE",
+    "wikipedia": "https://en.wikipedia.org/wiki/Zaozhuang_Yiyun_Airport",
+    "website": "",
+    "runway_length": 8530,
+    "flightradar24_url": "https://www.flightradar24.com/airport/ZZH",
+    "radarbox_url": "https://www.radarbox.com/airport/ZSZF",
+    "flightaware_url": "https://www.flightaware.com/live/airport/ZSZF",
+    "city": "Zaozhuang",
     "city_code": ""
   }
 ]
