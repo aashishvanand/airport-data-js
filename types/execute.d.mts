@@ -105,6 +105,11 @@ export interface ToolArgsMap {
         code: string;
         date?: string;
     };
+    convertAirportTime: {
+        fromCode: string;
+        toCode: string;
+        date?: string;
+    };
     formatAirportTime: {
         code: string;
     } & api.FormatAirportTimeOptions;

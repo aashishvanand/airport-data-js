@@ -653,6 +653,29 @@ const TOOL_SPECS: ToolSpec[] = [
         }
     },
     {
+        name: 'convertAirportTime',
+        dispatch: [{ kind: 'arg', key: 'fromCode' }, { kind: 'arg', key: 'toCode' }, { kind: 'arg', key: 'date' }],
+        description: 'Show one moment in the local time of two airports (e.g., a 09:00 departure from JFK is 14:00 at LHR), with UTC offsets, daylight saving status and the difference in hours.',
+        parameters: {
+            type: 'object',
+            properties: {
+                fromCode: {
+                    type: 'string',
+                    description: 'IATA or ICAO code of the first airport'
+                },
+                toCode: {
+                    type: 'string',
+                    description: 'IATA or ICAO code of the second airport'
+                },
+                date: {
+                    type: 'string',
+                    description: 'Optional ISO 8601 date-time with "Z" or a UTC offset, e.g. "2026-07-01T09:00:00-04:00" (default: now). It is a moment in time, not a wall-clock time at the first airport.'
+                }
+            },
+            required: ['fromCode', 'toCode']
+        }
+    },
+    {
         name: 'formatAirportTime',
         dispatch: [{ kind: 'arg', key: 'code' }, { kind: 'restObject', exclude: ['code'] }],
         description: 'Format a moment as a human-readable string in the airport\'s local time zone and a given locale. Pass date/locale/dateStyle/timeStyle as the second (options) argument.',

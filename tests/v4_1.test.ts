@@ -338,6 +338,44 @@ describe('Time zone helpers', () => {
     });
 });
 
+describe('convertAirportTime (#262)', () => {
+    test('shows one instant at both airports', async () => {
+        const t = await lib.convertAirportTime('JFK', 'LHR', '2026-07-01T09:00:00-04:00');
+        expect(t.from).toEqual(await lib.getLocalTime('JFK', '2026-07-01T13:00:00Z'));
+        expect(t.to).toEqual(await lib.getLocalTime('LHR', '2026-07-01T13:00:00Z'));
+        expect([t.from.time, t.to.time, t.differenceHours]).toEqual(['09:00:00', '14:00:00', 5]);
+    });
+
+    test('the difference follows daylight saving time on each side', async () => {
+        // The US changes on 8 March 2026, the UK on 29 March.
+        const diff = async (date: string) => (await lib.convertAirportTime('JFK', 'LHR', date)).differenceHours;
+        expect([await diff('2026-03-01T12:00:00Z'), await diff('2026-03-15T12:00:00Z'), await diff('2026-04-01T12:00:00Z')]).toEqual([5, 4, 5]);
+    });
+
+    test('handles half-hour zones, negative differences and the date line', async () => {
+        expect((await lib.convertAirportTime('DEL', 'LHR', '2026-01-10T12:00:00Z')).differenceHours).toBe(-5.5);
+        const t = await lib.convertAirportTime('AKL', 'HNL', '2026-01-10T12:00:00Z');
+        expect([t.from.date, t.to.date, t.differenceHours]).toEqual(['2026-01-11', '2026-01-10', -23]);
+    });
+
+    test('accepts ICAO codes and defaults to one shared "now"', async () => {
+        const t = await lib.convertAirportTime('kjfk', 'JFK');
+        expect(t.from).toEqual(t.to);
+        expect(t.differenceHours).toBe(0);
+    });
+
+    test('unknown airports give null, invalid dates throw', async () => {
+        expect(await lib.convertAirportTime('JFK', 'ZZZ', '2026-01-10T12:00:00Z')).toBeNull();
+        expect(await lib.convertAirportTime('ZZZ', 'JFK', '2026-01-10T12:00:00Z')).toBeNull();
+        await expect(lib.convertAirportTime('JFK', 'LHR', 'soon')).rejects.toThrow(/Invalid date/);
+    });
+
+    test('is available through executeTool', async () => {
+        const args = { fromCode: 'JFK', toCode: 'LHR', date: '2026-07-01T13:00:00Z' };
+        expect(await lib.executeTool('convertAirportTime', args)).toEqual(await lib.convertAirportTime('JFK', 'LHR', args.date));
+    });
+});
+
 describe('lite entry point', () => {
     test('exposes the same API', () => {
         const fullKeys = Object.keys(lib).sort();

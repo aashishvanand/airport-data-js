@@ -53,7 +53,7 @@ describe('executeTool dispatch', () => {
             getAirportsByTimezone: true, findAirports: true, getAirportStatsByCountry: true, getAirportStatsByContinent: true,
             getLargestAirportsByContinent: true, getMultipleAirports: true, calculateDistanceMatrix: true, findNearestAirport: true,
             validateIataCode: true, validateIcaoCode: true, getAirportCount: true, isAirportOperational: true, search: true,
-            getAirportsByCity: true, getAirportsByCityCode: true, getUtcOffset: true, getLocalTime: true, formatAirportTime: true,
+            getAirportsByCity: true, getAirportsByCityCode: true, getUtcOffset: true, getLocalTime: true, convertAirportTime: true, formatAirportTime: true,
         };
         expect(Object.keys(typed).sort()).toEqual(airportTools.map((t: { name: string }) => t.name).sort());
     });
