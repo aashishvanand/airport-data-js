@@ -542,6 +542,37 @@ describe('Input validation and edge cases', () => {
         expect((await lib.getLocalTime('CMN', '2026-12-01T12:00:00Z')).isDst).toBe(false);
     });
 
+    test('isDst handles years where standard offset changes partway through (#240)', async () => {
+        const dst = async (code: string, at: string) => (await lib.getLocalTime(code, at)).isDst;
+        // Almaty: UTC+6 standard until 2024-03-01, then permanent UTC+5.
+        expect(await dst('ALA', '2024-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('ALA', '2024-02-29T18:59:59Z')).toBe(false);
+        expect(await dst('ALA', '2024-02-29T19:00:00Z')).toBe(false);
+        expect(await dst('ALA', '2024-07-01T12:00:00Z')).toBe(false);
+        // Juba: UTC+3 standard until 2021-02-01, then permanent UTC+2.
+        expect(await dst('JUB', '2021-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('JUB', '2021-02-15T12:00:00Z')).toBe(false);
+        expect(await dst('JUB', '2021-07-01T12:00:00Z')).toBe(false);
+        // São Tomé: UTC+0 in 2017, UTC+1 for all of 2018 (starting 01:00Z Jan 1), UTC+0 from 2019.
+        expect(await dst('TMS', '2018-01-01T00:30:00Z')).toBe(false);
+        expect(await dst('TMS', '2018-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('TMS', '2018-07-01T12:00:00Z')).toBe(false);
+        expect(await dst('TMS', '2019-01-15T12:00:00Z')).toBe(false);
+        // Grand Turk: AST (-4, standard) until 2018-03-11T07:00Z, EDT (-4, DST) in summer, EST (-5, standard) from Nov 4.
+        expect(await dst('GDT', '2018-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('GDT', '2018-03-11T06:59:59Z')).toBe(false);
+        expect(await dst('GDT', '2018-03-11T07:00:00Z')).toBe(true);
+        expect(await dst('GDT', '2018-07-01T12:00:00Z')).toBe(true);
+        expect(await dst('GDT', '2018-11-04T05:59:59Z')).toBe(true);
+        expect(await dst('GDT', '2018-11-04T06:00:00Z')).toBe(false);
+        expect(await dst('GDT', '2018-11-15T12:00:00Z')).toBe(false);
+        // Punta Arenas: permanent UTC-3 since December 2016, which Intl still calls "Chile Summer Time".
+        expect(await dst('DPB', '2020-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('DPB', '2020-07-15T12:00:00Z')).toBe(false);
+        // Famagusta: UTC+3 from September 2016 to October 2017 was standard time.
+        expect(await dst('ECN', '2016-12-03T12:00:00Z')).toBe(false);
+    });
+
     test('code lookups accept lowercase and padded input', async () => {
         expect((await lib.getAirportByIata('lhr'))[0].icao).toBe('EGLL');
         expect((await lib.getAirportByIata(' LHR '))[0].iata).toBe('LHR');
