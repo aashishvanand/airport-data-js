@@ -13,7 +13,7 @@ npm install airport-data-js
 | Import | Contents | Size (minified) |
 |--------|----------|-----------------|
 | `airport-data-js` | Full dataset (~18,800 airports, all fields) | ~1.3 MB |
-| `airport-data-js/lite` | Same API, only airports with an IATA code (~10,200), without the `wikipedia`/`website`/tracker URL fields; coordinates rounded to 4 decimals (~11 m) | ~540 KB |
+| `airport-data-js/lite` | Same API, only airports with an IATA code (~10,200), without the `wikipedia`/`website`/tracker URL fields; coordinates rounded to 4 decimals (~11 m) | ~620 KB |
 | `airport-data-js/runways` | [`getRunways(code)`](#runways): runways of ~13,700 airports. Works on its own, without the airport dataset | ~310 KB |
 | `airport-data-js/tools` | LLM tool definitions (JSON Schema) | ~17 KB |
 
@@ -34,8 +34,9 @@ const { search, getLocalTime } = require('airport-data-js');
 - 🔍 Search by IATA codes, ICAO codes, city, country, continent, and more
 - 🏙️ City-aware, ranked search: `search('New York')` returns JFK, EWR and LGA; metro codes like `NYC`/`LON`; accent-insensitive and typo-tolerant
 - 🕰️ DST-aware local time and UTC offsets for any airport, using built-in `Intl` (no dependencies)
-- 📦 ESM + CommonJS builds, plus a ~540 KB `lite` entry point
+- 📦 ESM + CommonJS builds, plus a ~620 KB `lite` entry point
 - 📍 Geographic proximity search with customizable radius
+- 🛬 Runway details (length, width, surface, lighting) from the optional `runways` entry point
 - 🔗 External links to Wikipedia, airport websites, and flight tracking services
 - 📏 Distance calculation between airports
 - 🏷️ Filter by airport type (large_airport, medium_airport, small_airport, heliport, seaplane_base)
@@ -832,7 +833,7 @@ Releases are automated via the [release workflow](.github/workflows/release.yml)
 4. **Commit your changes** to `main`
 5. **Push or merge to the `release` branch** -- this triggers the CI pipeline which will:
    - Run tests across Node.js 22.x and 24.x
-   - Run a security audit (`npm audit --audit-level=critical`)
+   - Run a security audit (`npm audit --audit-level=high`)
    - Check for duplicate airport codes
    - Build the package
    - Compare the version in `package.json` against the published npm version
