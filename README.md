@@ -434,6 +434,14 @@ const nearestHub = await findNearestAirport(1.35019, 103.994003, {
 
 ### Validation & Utilities
 
+#### `getDatasetInfo()`
+Returns metadata about the loaded dataset: generation time, sources, SHA-256 hash, schema and time zone data versions, variant (`full` or `lite`), and record counts. Useful for caching and bug reports.
+
+```javascript
+const info = await getDatasetInfo();
+console.log(info.variant, info.generatedAt, info.counts.total);
+```
+
 #### `validateIataCode(code)`
 Validates if an IATA code exists in the database.
 

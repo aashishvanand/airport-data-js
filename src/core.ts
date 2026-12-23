@@ -1,6 +1,6 @@
 import { ungzip } from 'pako';
 import { currentTimeZoneName } from './tz_renames';
-import { clearPayload, getPayload } from './state';
+import { clearPayload, getPayload, getPayloadMeta } from './state';
 
 // ============================================================================
 // Types & Interfaces
@@ -2513,4 +2513,84 @@ export async function isAirportOperational(code: string): Promise<boolean> {
         throw new Error(`Airport not found for code: ${code}`);
     }
     return hasScheduledService(airport);
+}
+
+/** Record counts included in {@link DatasetInfo}. */
+export interface DatasetCounts {
+    total: number;
+    withIata: number;
+    withIcao: number;
+    withFaaCode: number;
+    withCity: number;
+    withCityCode: number;
+    withElevation: number;
+    withRunwayLength: number;
+    withScheduledService: number;
+}
+
+/** Metadata describing the currently loaded airport dataset. */
+export interface DatasetInfo {
+    generatedAt: string;
+    sources: string[];
+    sha256: string;
+    schemaVersion: number;
+    tzDataVersion: string;
+    variant: 'full' | 'lite';
+    counts: DatasetCounts;
+}
+
+/**
+ * Returns metadata about the loaded dataset (generation timestamp, sources,
+ * SHA-256 content hash, schema/timezone versions, variant, and record counts)
+ * for debugging, caching, and reproducible bug reports.
+ *
+ * @example
+ * ```typescript
+ * const info = await getDatasetInfo();
+ * console.log(info.variant, info.counts.total, info.sha256);
+ * ```
+ */
+export async function getDatasetInfo(): Promise<DatasetInfo> {
+    const data = getData();
+    const meta = getPayloadMeta();
+
+    let withIata = 0;
+    let withIcao = 0;
+    let withFaaCode = 0;
+    let withCity = 0;
+    let withCityCode = 0;
+    let withElevation = 0;
+    let withRunwayLength = 0;
+    let withScheduledService = 0;
+
+    for (const airport of data) {
+        if (airport.iata) withIata++;
+        if (airport.icao) withIcao++;
+        if (airport.faa_code) withFaaCode++;
+        if (airport.city) withCity++;
+        if (airport.city_code) withCityCode++;
+        if (airport.elevation_ft !== null && airport.elevation_ft !== undefined) withElevation++;
+        if (airport.runway_length !== null && airport.runway_length !== undefined) withRunwayLength++;
+        if (hasScheduledService(airport)) withScheduledService++;
+    }
+
+    return {
+        generatedAt: meta?.generatedAt ?? '',
+        sources: meta?.sources ? [...meta.sources] : [],
+        sha256: meta?.sha256 ?? '',
+        schemaVersion: meta?.schemaVersion ?? 1,
+        tzDataVersion: meta?.tzDataVersion ?? 'unknown',
+        variant: meta?.variant === 'lite' ? 'lite' : 'full',
+        counts: {
+            total: data.length,
+            withIata,
+            withIcao,
+            withFaaCode,
+            withCity,
+            withCityCode,
+            withElevation,
+            withRunwayLength,
+            withScheduledService,
+        },
+    };
 }

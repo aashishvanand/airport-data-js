@@ -607,6 +607,30 @@ describe('Input validation and edge cases', () => {
         expect(viaToolAny[0].iata).toBe('ATE');
     });
 
+    test('getDatasetInfo exposes metadata, hash, versions, and counts (#257)', async () => {
+        const info = await lib.getDatasetInfo();
+        const total = await lib.getAirportCount();
+        expect(info.variant).toBe('full');
+        expect(info.schemaVersion).toBe(1);
+        expect(info.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(Number.isNaN(Date.parse(info.generatedAt))).toBe(false);
+        expect(info.sources.length).toBeGreaterThanOrEqual(2);
+        expect(info.tzDataVersion).toBeTruthy();
+        expect(info.counts.total).toBe(total);
+        expect(info.counts.withIata).toBeGreaterThan(0);
+        expect(info.counts.withIcao).toBeGreaterThan(0);
+        expect(info.counts.withFaaCode).toBeGreaterThan(0);
+        // Returned sources array is a fresh copy.
+        info.sources.push('mutated');
+        expect((await lib.getDatasetInfo()).sources).not.toContain('mutated');
+
+        const lite = require('../lib/lite.js');
+        const liteInfo = await lite.getDatasetInfo();
+        expect(liteInfo.variant).toBe('lite');
+        expect(liteInfo.counts.total).toBeLessThan(info.counts.total);
+        expect(liteInfo.counts.withIata).toBe(liteInfo.counts.total);
+    });
+
     test('isDst ignores a summer zone name when the offset is constant all year', async () => {
         // Newer ICU versions call Punta Arenas "Chile Summer Time" all year; force that name on every Node version.
         const original = Intl.DateTimeFormat.prototype.formatToParts;

@@ -753,3 +753,37 @@ export declare function getAirportCount(filters?: AirportFilters): Promise<numbe
  * ```
  */
 export declare function isAirportOperational(code: string): Promise<boolean>;
+/** Record counts included in {@link DatasetInfo}. */
+export interface DatasetCounts {
+    total: number;
+    withIata: number;
+    withIcao: number;
+    withFaaCode: number;
+    withCity: number;
+    withCityCode: number;
+    withElevation: number;
+    withRunwayLength: number;
+    withScheduledService: number;
+}
+/** Metadata describing the currently loaded airport dataset. */
+export interface DatasetInfo {
+    generatedAt: string;
+    sources: string[];
+    sha256: string;
+    schemaVersion: number;
+    tzDataVersion: string;
+    variant: 'full' | 'lite';
+    counts: DatasetCounts;
+}
+/**
+ * Returns metadata about the loaded dataset (generation timestamp, sources,
+ * SHA-256 content hash, schema/timezone versions, variant, and record counts)
+ * for debugging, caching, and reproducible bug reports.
+ *
+ * @example
+ * ```typescript
+ * const info = await getDatasetInfo();
+ * console.log(info.variant, info.counts.total, info.sha256);
+ * ```
+ */
+export declare function getDatasetInfo(): Promise<DatasetInfo>;
