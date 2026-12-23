@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Loading both the CommonJS and ES module builds in one Node process no longer doubles the data in memory** ([#250](https://github.com/aashishvanand/airport-data-js/issues/250)). Both builds share one set of decompressed rows; the full and lite datasets stay separate.
 - **`findNearestAirport` reuses the latitude-sorted index** built for nearby searches instead of scanning every airport when no filters are given. Results are unchanged; airports outside the latitude band around the best match so far are skipped. The benchmark script now measures nearest-airport lookups so dataset growth stays visible.
+- **Repeated time functions are faster** ([#251](https://github.com/aashishvanand/airport-data-js/issues/251)). `getLocalTime` takes about 6 µs instead of 21 µs for a zone it has seen, and `formatAirportTime` about 1.5 µs instead of 28 µs for the same options. Formatters and yearly offsets are kept in caches of limited size. `getAirportCount` counts matches without building an array, and city lookups reuse the importance scores computed for `search`.
 
 ### 🐛 Fixes
 

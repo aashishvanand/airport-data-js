@@ -1,3 +1,4 @@
+import { BoundedCache } from './bounded_cache';
 import { ungzip } from 'pako';
 import {
     greatCircleGeometry,
@@ -731,8 +732,10 @@ function getImportanceScores(): number[] {
  * @private
  */
 function sortByImportance(airports: Airport[]): Airport[] {
+    const scores = getImportanceScores();
+    const index = getAirportIndex();
     return airports
-        .map((airport, i) => ({ airport, i, score: importanceScore(airport) }))
+        .map((airport, i) => ({ airport, i, score: scores[index.get(airport)!] }))
         .sort((a, b) => b.score - a.score || a.i - b.i)
         .map(entry => entry.airport);
 }
@@ -936,10 +939,7 @@ function normalizeFilterValue(key: string, value: unknown): unknown {
     return value;
 }
 
-/**
- * Internal implementation of findAirports that returns references (no copies).
- * @private
- */
+/** @private */
 function assertFilterObject(filters: unknown): asserts filters is AirportFilters {
     if (filters === null || typeof filters !== 'object' || Array.isArray(filters)) {
         throw new Error("Invalid filters. Provide an object of filter criteria.");
@@ -951,7 +951,11 @@ function hasActiveFilters(filters: AirportFilters): boolean {
     return Object.values(filters).some(v => v !== undefined);
 }
 
-function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
+/**
+ * Resolves filters to a candidate list, narrowed by index where possible, and a check for the rest.
+ * @private
+ */
+function prepareFilters(filters: AirportFilters): { candidates: Airport[]; matches: (airport: Airport) => boolean } {
     assertFilterObject(filters);
 
     const activeFilters: Record<string, unknown> = {};
@@ -1002,9 +1006,7 @@ function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
         }
     }
 
-    const airports = candidateSet !== null ? candidateSet : getData();
-
-    const results = airports.filter(airport => {
+    const matches = (airport: Airport): boolean => {
         for (const key of filterKeys) {
             const filterValue = activeFilters[key];
             switch (key) {
@@ -1039,9 +1041,29 @@ function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
             }
         }
         return true;
-    });
+    };
 
-    return results;
+    return { candidates: candidateSet ?? getData(), matches };
+}
+
+/**
+ * Internal implementation of findAirports that returns references (no copies).
+ * @private
+ */
+function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
+    const { candidates, matches } = prepareFilters(filters);
+    return candidates.filter(matches);
+}
+
+/**
+ * Counts matching airports without building a result array.
+ * @private
+ */
+function _countAirports(filters: AirportFilters): number {
+    const { candidates, matches } = prepareFilters(filters);
+    let count = 0;
+    for (const airport of candidates) if (matches(airport)) count++;
+    return count;
 }
 
 // ============================================================================
@@ -1852,7 +1874,14 @@ export async function getAirportsByCityCode(cityCode: string = ''): Promise<Airp
 // Time Zone & Local Time
 // ============================================================================
 
-const partsFormatterCache = new Map<string, Intl.DateTimeFormat>();
+/** The dataset has about 400 zones, so a world clock over all of them still fits. */
+const MAX_CACHED_ZONES = 512;
+/** Zone and year pairs; each entry is only a few numbers. */
+const MAX_CACHED_YEARS = 1024;
+/** Combinations of zone, locale and options. Kept small, since each formatter is large. */
+const MAX_CACHED_FORMATS = 128;
+
+const partsFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_ZONES);
 
 /**
  * Converts a DateInput to a valid Date.
@@ -1878,16 +1907,12 @@ function toDate(input: DateInput | null | undefined): Date {
  * @private
  */
 function zonedParts(timeZone: string, date: Date) {
-    let fmt = partsFormatterCache.get(timeZone);
-    if (!fmt) {
-        fmt = new Intl.DateTimeFormat('en-US', {
-            timeZone,
-            hourCycle: 'h23',
-            year: 'numeric', month: '2-digit', day: '2-digit',
-            hour: '2-digit', minute: '2-digit', second: '2-digit',
-        });
-        partsFormatterCache.set(timeZone, fmt);
-    }
+    const fmt = partsFormatterCache.getOrCreate(timeZone, () => new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }));
     const p: Record<string, number> = {};
     let era = '';
     for (const part of fmt.formatToParts(date)) {
@@ -1905,6 +1930,9 @@ function zonedParts(timeZone: string, date: Date) {
     return { year, month: p.month, day: p.day, hour, minute: p.minute, second: p.second, offsetMinutes };
 }
 
+const yearOffsetsCache = new BoundedCache<[number, number]>(MAX_CACHED_YEARS);
+const constantYearOffsetCache = new BoundedCache<number | null>(MAX_CACHED_YEARS);
+
 /**
  * UTC offsets (minutes) on 15 January and 15 July of a year.
  * Mid-month avoids New Year's Day midnight transitions (e.g. Africa/Sao_Tome on 2018-01-01T01:00Z).
@@ -1916,10 +1944,10 @@ function yearOffsets(timeZone: string, year: number): [number, number] {
         d.setUTCFullYear(year, month, 15);
         return zonedParts(timeZone, d).offsetMinutes;
     };
-    return [at(0), at(6)];
+    return yearOffsetsCache.getOrCreate(`${timeZone} ${year}`, () => [at(0), at(6)]);
 }
 
-const longNameFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const longNameFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_ZONES);
 
 /**
  * Whether the zone's long name at an instant marks summer time ("Eastern European
@@ -1927,11 +1955,7 @@ const longNameFormatterCache = new Map<string, Intl.DateTimeFormat>();
  * @private
  */
 function hasDaylightName(timeZone: string, instant: Date): boolean {
-    let fmt = longNameFormatterCache.get(timeZone);
-    if (!fmt) {
-        fmt = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'long' });
-        longNameFormatterCache.set(timeZone, fmt);
-    }
+    const fmt = longNameFormatterCache.getOrCreate(timeZone, () => new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'long' }));
     const name = fmt.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value ?? '';
     return /Daylight|Summer/i.test(name);
 }
@@ -1942,6 +1966,11 @@ function hasDaylightName(timeZone: string, instant: Date): boolean {
  * @private
  */
 function constantYearOffset(timeZone: string, year: number): number | null {
+    return constantYearOffsetCache.getOrCreate(`${timeZone} ${year}`, () => sampleConstantYearOffset(timeZone, year));
+}
+
+/** @private */
+function sampleConstantYearOffset(timeZone: string, year: number): number | null {
     const jan1 = new Date(0);
     jan1.setUTCFullYear(year, 0, 1);
     jan1.setUTCHours(12);
@@ -2040,6 +2069,21 @@ function formatOffset(minutes: number): string {
     const sign = minutes < 0 ? '-' : '+';
     const abs = Math.abs(minutes);
     return `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
+const localeFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_FORMATS);
+
+/**
+ * A formatter for these options, cached when the locale and every option are plain values.
+ * Objects such as `Intl.Locale` have no reliable cache key, so they get a new formatter.
+ * @private
+ */
+function localeFormatter(locale: string | string[], options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+    const create = () => new Intl.DateTimeFormat(locale, options);
+    const locales = Array.isArray(locale) ? locale : [locale];
+    const cacheable = locales.every(l => typeof l === 'string')
+        && Object.values(options).every(v => v === undefined || ['string', 'number', 'boolean'].includes(typeof v));
+    return cacheable ? localeFormatterCache.getOrCreate(JSON.stringify([locale, options]), create) : create();
 }
 
 /**
@@ -2175,7 +2219,7 @@ export async function formatAirportTime(code: string, options: FormatAirportTime
         : { dateStyle: 'medium', timeStyle: 'short', ...intlOptions, timeZone };
     const instant = toDate(date);
     try {
-        return new Intl.DateTimeFormat(locale, formatOptions).format(instant);
+        return localeFormatter(locale, formatOptions).format(instant);
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         throw new Error(`Invalid date/time format options for locale "${locale}": ${message}`);
@@ -2810,7 +2854,7 @@ export async function getAirportCount(filters: AirportFilters = {}): Promise<num
     if (!hasActiveFilters(filters)) {
         return getData().length;
     }
-    return _findAirportsInternal(filters).length;
+    return _countAirports(filters);
 }
 
 /**
