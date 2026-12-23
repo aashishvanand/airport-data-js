@@ -258,6 +258,15 @@ export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
     timeStyle?: 'full' | 'long' | 'medium' | 'short';
 }
 /**
+ * Loads the airport rows at startup or during idle time. The first call
+ * decompresses the data synchronously. Lookup indexes remain lazy.
+ * Repeated calls reuse the same rows.
+ */
+export declare function preload(): Promise<void>;
+export { preload as warmUp };
+/** Returns whether this entry point has loaded its rows, without loading them. */
+export declare function isDataLoaded(): boolean;
+/**
  * Finds airports by their 3-letter IATA code.
  *
  * @param iataCode - The IATA code of the airport (e.g., 'LHR').
@@ -286,6 +295,40 @@ export declare function getAirportByIata(iataCode?: string): Promise<Airport[]>;
  * ```
  */
 export declare function getAirportByIcao(icaoCode?: string): Promise<Airport[]>;
+/**
+ * Finds airports by their 3-character FAA location identifier.
+ *
+ * @param faaCode - The FAA location identifier (e.g., '80F').
+ * @returns Array of matching airport objects.
+ * @throws If the FAA code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [airport] = await getAirportByFaaCode('80F');
+ * console.log(airport.airport); // "Antlers Airport"
+ * ```
+ */
+export declare function getAirportByFaaCode(faaCode?: string): Promise<Airport[]>;
+/**
+ * Finds airports by IATA, ICAO, or FAA location code.
+ *
+ * Lookup precedence:
+ * 1. 4-character alphanumeric codes are matched against ICAO codes.
+ * 2. 3-character codes are matched against IATA codes first (letters only),
+ *    then against FAA location identifiers.
+ *
+ * @param airportCode - A 3-character IATA/FAA code or 4-character ICAO code.
+ * @returns Array of matching airport objects.
+ * @throws If the code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [lhr] = await getAirportByAnyCode('LHR');  // IATA
+ * const [egll] = await getAirportByAnyCode('EGLL'); // ICAO
+ * const [antlers] = await getAirportByAnyCode('80F'); // FAA
+ * ```
+ */
+export declare function getAirportByAnyCode(airportCode?: string): Promise<Airport[]>;
 /**
  * Finds airports by their 2-letter ISO country code.
  * Uses a pre-built index for O(1) lookup.

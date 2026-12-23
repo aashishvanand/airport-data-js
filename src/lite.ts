@@ -11,4 +11,4 @@ import { setPayload } from './state';
 setPayload(airportsPayload);
 
 export * from './core';
-export { executeTool } from './execute';
+export { executeTool, type ToolArgsMap, type ToolName, type ToolResultMap } from './execute';

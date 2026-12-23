@@ -24,6 +24,61 @@ describe('executeTool dispatch', () => {
         const available = String(listed).split('Available tools: ')[1].split(', ');
         expect([...available].sort()).toEqual([...names].sort());
     });
+
+    test('executeTool preserves inferred result types for known tool literals (#256)', async () => {
+        const typedLib: typeof import('../src/index') = lib;
+        const lhr = await typedLib.executeTool('getAirportByIata', { iataCode: 'LHR' });
+        expect(lhr[0].iata).toBe('LHR');
+        const count: number = await typedLib.executeTool('getAirportCount');
+        expect(count).toBeGreaterThan(1000);
+        const distance: number | null = await typedLib.executeTool('calculateDistance', { code1: 'LHR', code2: 'JFK' });
+        expect(distance).toBeGreaterThan(5000);
+        // Names only known at runtime stay loosely typed.
+        const dynamicName: string = 'getAirportCount';
+        const dynamic: unknown = await typedLib.executeTool(dynamicName, { country_code: 'SG' });
+        expect(dynamic).toBeGreaterThan(0);
+        // Wrong or missing arguments for a known name are compile errors (checked by typecheck:tests).
+        // @ts-expect-error misspelled argument
+        await expect(typedLib.executeTool('getAirportByIata', { iata: 'LHR' })).rejects.toThrow(/iataCode is required/);
+        // @ts-expect-error missing arguments
+        await expect(typedLib.executeTool('getAirportByIata')).rejects.toThrow(/iataCode is required/);
+    });
+
+    test('every tool has a typed entry in ToolArgsMap', () => {
+        // Record<ToolName, true> fails to compile when a name is missing or extra.
+        const typed: Record<import('../src/index').ToolName, true> = {
+            getAirportByIata: true, getAirportByIcao: true, getAirportByFaaCode: true, getAirportByAnyCode: true,
+            getAirportByCountryCode: true, getAirportByContinent: true, searchByName: true, findNearbyAirports: true,
+            getAirportsByType: true, getAutocompleteSuggestions: true, calculateDistance: true, getAirportLinks: true,
+            getAirportsByTimezone: true, findAirports: true, getAirportStatsByCountry: true, getAirportStatsByContinent: true,
+            getLargestAirportsByContinent: true, getMultipleAirports: true, calculateDistanceMatrix: true, findNearestAirport: true,
+            validateIataCode: true, validateIcaoCode: true, getAirportCount: true, isAirportOperational: true, search: true,
+            getAirportsByCity: true, getAirportsByCityCode: true, getUtcOffset: true, getLocalTime: true, formatAirportTime: true,
+        };
+        expect(Object.keys(typed).sort()).toEqual(airportTools.map((t: { name: string }) => t.name).sort());
+    });
+
+    test('single-source dispatch metadata matches schema properties and stays out of airportTools (#255)', () => {
+        const { toolDispatchSpecs } = require('../lib/tools.js');
+        expect(toolDispatchSpecs.map((s: { name: string }) => s.name)).toEqual(
+            airportTools.map((t: { name: string }) => t.name),
+        );
+        for (let i = 0; i < airportTools.length; i++) {
+            const tool = airportTools[i];
+            const spec = toolDispatchSpecs[i];
+            expect(tool).not.toHaveProperty('dispatch');
+            const props = new Set(Object.keys(tool.parameters.properties));
+            for (const mapping of spec.args) {
+                if (mapping.kind === 'arg') expect(props.has(mapping.key)).toBe(true);
+                if (mapping.kind === 'object') {
+                    for (const k of mapping.keys) expect(props.has(k)).toBe(true);
+                }
+                if (mapping.kind === 'restObject') {
+                    for (const k of mapping.exclude) expect(props.has(k)).toBe(true);
+                }
+            }
+        }
+    });
 });
 
 describe('executeTool argument validation', () => {
@@ -71,6 +126,13 @@ describe('executeTool argument validation', () => {
     test('inherited argument values are checked too', async () => {
         const args = Object.create({ continent: 'XX' });
         await expect(lib.executeTool('getAirportCount', args)).rejects.toThrow(/continent must be one of/);
+    });
+
+    test('inherited options reach formatAirportTime', async () => {
+        const args = Object.create({ code: 'LHR', date: '2026-07-01T12:00:00Z', locale: 'de-DE' });
+        expect(await lib.executeTool('formatAirportTime', args)).toBe(
+            await lib.formatAirportTime('LHR', { date: '2026-07-01T12:00:00Z', locale: 'de-DE' }),
+        );
     });
 
     test('undeclared arguments are ignored by the check, as in 4.x', async () => {
