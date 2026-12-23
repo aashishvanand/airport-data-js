@@ -324,6 +324,25 @@ const TOOL_SPECS: ToolSpec[] = [
         }
     },
     {
+        name: 'distanceAndBearing',
+        dispatch: [{ kind: 'arg', key: 'fromCode' }, { kind: 'arg', key: 'toCode' }],
+        description: 'Calculate the great-circle distance between two airports in kilometers, with the true bearing (degrees clockwise from north) on departure and on arrival. Returns null if an airport is not found.',
+        parameters: {
+            type: 'object',
+            properties: {
+                fromCode: {
+                    type: 'string',
+                    description: 'IATA or ICAO code of the departure airport'
+                },
+                toCode: {
+                    type: 'string',
+                    description: 'IATA or ICAO code of the arrival airport'
+                }
+            },
+            required: ['fromCode', 'toCode']
+        }
+    },
+    {
         name: 'getAirportLinks',
         dispatch: [{ kind: 'arg', key: 'code' }],
         description: 'Get external links for an airport including Wikipedia, official website, FlightRadar24, RadarBox, and FlightAware URLs.',

@@ -49,7 +49,7 @@ describe('executeTool dispatch', () => {
         const typed: Record<import('../src/index').ToolName, true> = {
             getAirportByIata: true, getAirportByIcao: true, getAirportByFaaCode: true, getAirportByAnyCode: true,
             getAirportByCountryCode: true, getAirportByContinent: true, searchByName: true, findNearbyAirports: true,
-            getAirportsByType: true, getAutocompleteSuggestions: true, calculateDistance: true, getAirportLinks: true,
+            getAirportsByType: true, getAutocompleteSuggestions: true, calculateDistance: true, distanceAndBearing: true, getAirportLinks: true,
             getAirportsByTimezone: true, findAirports: true, getAirportStatsByCountry: true, getAirportStatsByContinent: true,
             getLargestAirportsByContinent: true, getMultipleAirports: true, calculateDistanceMatrix: true, findNearestAirport: true,
             validateIataCode: true, validateIcaoCode: true, getAirportCount: true, isAirportOperational: true, search: true,

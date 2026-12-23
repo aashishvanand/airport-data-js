@@ -1,4 +1,13 @@
 import { ungzip } from 'pako';
+import {
+    greatCircleGeometry,
+    initialBearing,
+    type GeoJSONFeature,
+    type GeoJSONFeatureCollection,
+    type GeoJSONLineString,
+    type GeoJSONMultiLineString,
+    type GeoJSONPoint,
+} from './geojson';
 import { currentTimeZoneName } from './tz_renames';
 import { clearPayload, getPayload, getPayloadMeta, type CompressedPayload } from './state';
 
@@ -201,6 +210,25 @@ export interface DistanceMatrix {
     /** Symmetric distance matrix: distances[codeA][codeB] = km (rounded) */
     distances: Record<string, Record<string, number>>;
 }
+
+/** Great-circle distance and direction between two airports, from {@link distanceAndBearing}. */
+export interface DistanceAndBearing {
+    /** Great-circle distance in kilometers, as in {@link calculateDistance}. */
+    distanceKm: number;
+    /** True bearing on departure, in degrees clockwise from north (0 up to 360). */
+    initialBearing: number;
+    /** True bearing on arrival, in degrees clockwise from north (0 up to 360). */
+    finalBearing: number;
+}
+
+/** An airport as a GeoJSON point. Its properties are the airport's fields without the coordinates. */
+export type AirportFeature<T extends Airport = Airport> = GeoJSONFeature<GeoJSONPoint, Omit<T, 'latitude' | 'longitude'>>;
+
+/** One leg of a route as a GeoJSON line. `from` and `to` are the codes as given, trimmed and uppercased. */
+export type RouteLegFeature = GeoJSONFeature<
+    GeoJSONLineString | GeoJSONMultiLineString,
+    { from: string; to: string } & DistanceAndBearing
+>;
 
 /** Sort criteria for ranking airports */
 export type SortBy = 'runway' | 'elevation';
@@ -1375,6 +1403,107 @@ export async function calculateDistance(code1: string, code2: string): Promise<n
     }
 
     return haversineDistance(airport1.latitude, airport1.longitude, airport2.latitude, airport2.longitude);
+}
+
+/** @private */
+function _distanceAndBearing(from: Airport, to: Airport): DistanceAndBearing {
+    return {
+        distanceKm: haversineDistance(from.latitude, from.longitude, to.latitude, to.longitude),
+        initialBearing: initialBearing(from, to),
+        // The direction of travel on arrival is the way back, reversed.
+        finalBearing: from.latitude === to.latitude && from.longitude === to.longitude
+            ? 0
+            : (initialBearing(to, from) + 180) % 360,
+    };
+}
+
+/**
+ * Calculates the great-circle distance between two airports and the bearings along it.
+ * On a great circle the bearing changes on the way, so departure and arrival differ.
+ *
+ * @param fromCode - The IATA or ICAO code of the departure airport.
+ * @param toCode - The IATA or ICAO code of the arrival airport.
+ * @returns Distance and bearings (all 0 for the same airport), or null if an airport is not found.
+ *
+ * @example
+ * ```typescript
+ * const leg = await distanceAndBearing('LHR', 'JFK');
+ * console.log(Math.round(leg!.distanceKm));     // 5541
+ * console.log(Math.round(leg!.initialBearing)); // 288
+ * console.log(Math.round(leg!.finalBearing));   // 231
+ * ```
+ */
+export async function distanceAndBearing(fromCode: string, toCode: string): Promise<DistanceAndBearing | null> {
+    const from = _getAirportByCodeDirect(fromCode);
+    const to = _getAirportByCodeDirect(toCode);
+    return from && to ? _distanceAndBearing(from, to) : null;
+}
+
+// ============================================================================
+// GeoJSON
+// ============================================================================
+
+function toFeature<T extends Airport>(airport: T): AirportFeature<T> {
+    const { latitude, longitude, ...properties } = airport;
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [longitude, latitude] }, properties };
+}
+
+/**
+ * Converts airports, such as the results of any lookup, to a GeoJSON FeatureCollection of
+ * points. Extra fields on the results (`distance`, `score`) are kept as properties.
+ *
+ * @param airports - Airport objects. Nulls, as returned by {@link getMultipleAirports}, are skipped.
+ * @returns A FeatureCollection with one Point per airport.
+ * @throws If `airports` is not an array.
+ *
+ * @example
+ * ```typescript
+ * const geojson = airportsToGeoJSON(await getAirportsByCity('London'));
+ * L.geoJSON(geojson).addTo(map);
+ * ```
+ */
+export function airportsToGeoJSON<T extends Airport>(airports: ReadonlyArray<T | null>): GeoJSONFeatureCollection<AirportFeature<T>> {
+    if (!Array.isArray(airports)) {
+        throw new Error("Airports must be an array of airport objects.");
+    }
+    const present = (airports as ReadonlyArray<T | null>).filter((airport): airport is T => airport !== null);
+    return { type: 'FeatureCollection', features: present.map(toFeature) };
+}
+
+/**
+ * Builds a GeoJSON FeatureCollection for a route: one great-circle line per leg, then one
+ * point per airport. A leg that crosses the antimeridian is a MultiLineString cut at ±180°.
+ *
+ * @param codes - IATA or ICAO codes in travel order (2-100).
+ * @returns A FeatureCollection of leg lines followed by airport points.
+ * @throws If there are fewer than 2 or more than 100 codes, or any airport is not found.
+ *
+ * @example
+ * ```typescript
+ * const route = await getRouteGeoJSON(['LHR', 'SIN', 'SYD']);
+ * console.log(route.features.length);        // 5 (2 legs, 3 airports)
+ * console.log(route.features[0].properties); // { from: "LHR", to: "SIN", distanceKm: ..., ... }
+ * ```
+ */
+export async function getRouteGeoJSON(codes: string[] = []): Promise<GeoJSONFeatureCollection<RouteLegFeature | AirportFeature>> {
+    if (!Array.isArray(codes) || codes.length < 2) {
+        throw new Error("Codes must be an array with at least 2 airport codes.");
+    }
+    if (codes.length > 100) {
+        throw new Error("Too many codes for a route. Maximum allowed is 100.");
+    }
+    const found = codes.map(code => _getAirportByCodeDirect(code));
+    const invalidCodes = codes.filter((_, i) => found[i] === null);
+    if (invalidCodes.length > 0) {
+        throw new Error(`Invalid or not found airport codes: ${invalidCodes.join(', ')}`);
+    }
+    const airports = found as Airport[];
+    const legs = airports.slice(1).map((to, i): RouteLegFeature => ({
+        type: 'Feature',
+        geometry: greatCircleGeometry(airports[i], to),
+        properties: { from: normalizeCode(codes[i]), to: normalizeCode(codes[i + 1]), ..._distanceAndBearing(airports[i], to) },
+    }));
+    return { type: 'FeatureCollection', features: [...legs, ...[...new Set(airports)].map(toFeature)] };
 }
 
 /**
