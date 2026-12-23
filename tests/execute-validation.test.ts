@@ -95,6 +95,13 @@ describe('executeTool argument validation', () => {
         await expect(lib.executeTool('getAirportCount', args)).rejects.toThrow(/continent must be one of/);
     });
 
+    test('inherited options reach formatAirportTime', async () => {
+        const args = Object.create({ code: 'LHR', date: '2026-07-01T12:00:00Z', locale: 'de-DE' });
+        expect(await lib.executeTool('formatAirportTime', args)).toBe(
+            await lib.formatAirportTime('LHR', { date: '2026-07-01T12:00:00Z', locale: 'de-DE' }),
+        );
+    });
+
     test('undeclared arguments are ignored by the check, as in 4.x', async () => {
         const lhr = await lib.executeTool('getAirportByIata', { iataCode: 'LHR', extra: 1 });
         expect(lhr[0].iata).toBe('LHR');

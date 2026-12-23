@@ -45,7 +45,8 @@ function buildCallArgs(mapping: readonly ToolArgMapping[], args: Args): unknown[
             case 'restObject': {
                 const excluded = new Set(spec.exclude);
                 const obj: Record<string, unknown> = {};
-                for (const key of Object.keys(args)) {
+                // for...in: inherited values count, as they do in validateToolArgs.
+                for (const key in args) {
                     if (!excluded.has(key) && args[key] !== undefined) obj[key] = args[key];
                 }
                 return obj;
