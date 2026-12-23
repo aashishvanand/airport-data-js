@@ -79,9 +79,16 @@ export function normalizeLocal(text: string): string {
         .normalize('NFKC')
         .toLowerCase()
         .normalize('NFD')
+        // Invisible characters, such as the joiners in Persian, are not word breaks.
+        .replace(/\p{Cf}/gu, '')
         .replace(/[\u0300-\u036f\u0591-\u05c7\u0640\u064b-\u065f\u0670]/g, '')
         .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
         .trim();
+}
+
+/** Number of characters in normalized text, counting a letter with its accents as one. */
+export function localLength(normalized: string): number {
+    return [...normalized.normalize('NFC')].length;
 }
 
 let cityCodes: Map<string, string[]> | null = null;

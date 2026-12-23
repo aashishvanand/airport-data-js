@@ -1,5 +1,5 @@
 import { BoundedCache } from './bounded_cache';
-import { hasLocalScript, localAirportNames, localCityCodes, normalizeLocal } from './local_names';
+import { hasLocalScript, localAirportNames, localCityCodes, localLength, normalizeLocal } from './local_names';
 import { SearchIndex } from './search_index';
 import { ungzip } from 'pako';
 import { currentTimeZoneName } from './tz_renames';
@@ -560,8 +560,8 @@ function normalizeText(value: string): string {
  * @private
  */
 function assertSearchable(query: string): void {
-    const text = hasLocalScript(query) ? normalizeLocal(query).normalize('NFC') : normalizeText(query);
-    if (text.length < 2) {
+    const length = hasLocalScript(query) ? localLength(normalizeLocal(query)) : normalizeText(query).length;
+    if (length < 2) {
         throw new Error("Search query must contain at least 2 letters or digits.");
     }
 }
@@ -1471,7 +1471,7 @@ function airportWithLocalNames(code: string): Airport | undefined {
  */
 function _searchLocalNames(query: string, passes: (airport: Airport) => boolean): Array<{ airport: Airport; score: number; matchType: SearchMatchType }> {
     const q = normalizeLocal(query);
-    if (q.normalize('NFC').length < 2) return [];
+    if (localLength(q) < 2) return [];
     const words = q.split(' ');
     const data = getData();
     const index = getAirportIndex();
@@ -1489,7 +1489,7 @@ function _searchLocalNames(query: string, passes: (airport: Airport) => boolean)
         if (!name.startsWith(q)) continue;
         for (const code of codes) {
             for (const airport of airportsOfCity(code)) {
-                add(airport, name === q ? MATCH_SCORES.city : 7000, name === q ? 'city_code' : 'city');
+                add(airport, name === q ? MATCH_SCORES.city : 7000, 'city');
             }
         }
     }
@@ -2044,14 +2044,15 @@ const localeFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_FO
 
 /**
  * A formatter for these options, cached when the locale and every option are plain values.
- * Objects such as `Intl.Locale` have no reliable cache key, so they get a new formatter.
+ * Objects such as `Intl.Locale`, and NaN or Infinity, which JSON turns into null, have no
+ * reliable cache key, so they get a new formatter.
  * @private
  */
 function localeFormatter(locale: string | string[], options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
     const create = () => new Intl.DateTimeFormat(locale, options);
     const locales = Array.isArray(locale) ? locale : [locale];
     const cacheable = locales.every(l => typeof l === 'string')
-        && Object.values(options).every(v => v === undefined || ['string', 'number', 'boolean'].includes(typeof v));
+        && Object.values(options).every(v => v === undefined || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v));
     return cacheable ? localeFormatterCache.getOrCreate(JSON.stringify([locale, options]), create) : create();
 }
 

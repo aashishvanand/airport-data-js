@@ -51,6 +51,28 @@ describe('search in local scripts (#259)', () => {
         await expect(lib.search('!!!')).rejects.toThrow(/at least 2 letters or digits/);
     });
 
+    test('one character is too short, even when it takes two UTF-16 units', async () => {
+        await expect(lib.search('𠮷')).rejects.toThrow(/at least 2 letters or digits/);
+        await expect(lib.searchByName('𠮷')).rejects.toThrow(/at least 2 letters or digits/);
+    });
+
+    test('invisible joiners in a name do not matter', async () => {
+        for (const query of ['فرودگاه بین\u200cالمللی آبادان', 'فرودگاه بینالمللی آبادان']) {
+            expect(codes(await lib.searchByName(query))).toEqual(['ABD']);
+        }
+    });
+
+    test('a local city name is reported as a city match', async () => {
+        for (const query of ['Бишкек', '東京']) expect((await lib.search(query))[0].matchType).toBe('city');
+    });
+
+    test('every airport with local names is in the dataset', async () => {
+        // Fails when a code is retired: run `npm run refresh:local-names`.
+        const names: Record<string, string[]> = require('../src/local_names.data.json');
+        const known = new Set(codes(await lib.findAirports({})));
+        expect(Object.keys(names).filter(code => !known.has(code))).toEqual([]);
+    });
+
     test('Latin letters are never treated as another script', () => {
         for (const text of ['Zürich', 'Tromsø', 'Līhuʻe', 'Łódź', 'São Paulo', 'O’Hare', 'JFK 1', 'ß', 'µ']) {
             expect(hasLocalScript(text)).toBe(false);

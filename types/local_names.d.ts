@@ -12,6 +12,8 @@ export declare function hasLocalScript(text: string): boolean;
  * that spell a sound of their own, as in Hindi, Thai and Japanese, are kept.
  */
 export declare function normalizeLocal(text: string): string;
+/** Number of characters in normalized text, counting a letter with its accents as one. */
+export declare function localLength(normalized: string): number;
 /** Normalized local city names with the codes from CITY_NAMES. */
 export declare function localCityCodes(): Map<string, string[]>;
 /** Normalized local airport names by IATA code, or ICAO code for airports without one. */
