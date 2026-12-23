@@ -61,9 +61,57 @@ const CORE_API = api as unknown as Record<string, CoreFn>;
 const AVAILABLE_TOOLS = toolDispatchSpecs.map(spec => spec.name);
 
 /**
+ * Strongly-typed argument shapes for every tool in `airportTools`.
+ */
+export interface ToolArgsMap {
+    getAirportByIata: { iataCode: string };
+    getAirportByIcao: { icaoCode: string };
+    getAirportByFaaCode: { faaCode: string };
+    getAirportByAnyCode: { code: string };
+    getAirportByCountryCode: { countryCode: string };
+    getAirportByContinent: { continentCode: string };
+    searchByName: { query: string };
+    findNearbyAirports: { lat: number; lon: number; radiusKm?: number; limit?: number };
+    getAirportsByType: { type: string; limit?: number };
+    getAutocompleteSuggestions: { query: string };
+    calculateDistance: { code1: string; code2: string };
+    getAirportLinks: { code: string };
+    getAirportsByTimezone: { timezone: string };
+    findAirports: api.AirportFilters;
+    getAirportStatsByCountry: { countryCode: string };
+    getAirportStatsByContinent: { continentCode: string };
+    getLargestAirportsByContinent: { continentCode: string; limit?: number; sortBy?: api.SortBy };
+    getMultipleAirports: { codes: string[] };
+    calculateDistanceMatrix: { codes: string[] };
+    findNearestAirport: { lat: number; lon: number } & api.AirportFilters;
+    validateIataCode: { code: string };
+    validateIcaoCode: { code: string };
+    getAirportCount: api.AirportFilters;
+    isAirportOperational: { code: string };
+    search: { query: string } & api.SearchOptions;
+    getAirportsByCity: { city: string };
+    getAirportsByCityCode: { cityCode: string };
+    getUtcOffset: { code: string; date?: string };
+    getLocalTime: { code: string; date?: string };
+    formatAirportTime: { code: string } & api.FormatAirportTimeOptions;
+}
+
+/** Union of all known tool names. */
+export type ToolName = keyof ToolArgsMap;
+
+/** Resolved return type for every tool in `airportTools`, derived from `core`. */
+export type ToolResultMap = {
+    [K in ToolName]: Awaited<ReturnType<(typeof api)[K]>>;
+};
+
+/**
  * Executes a tool by name with arguments shaped like its JSON Schema
  * (see `airport-data-js/tools`). Arguments are mapped back to the library
  * function signatures from the single-source metadata in `tools.ts`.
+ *
+ * When `name` is a known {@link ToolName} literal, `args` are checked against
+ * {@link ToolArgsMap} and the result is typed by {@link ToolResultMap}. Names only
+ * known at runtime (`string`) take any arguments and return `Promise<unknown>`.
  *
  * @param name - One of the names in `airportTools`.
  * @param args - Arguments for the tool.
@@ -79,6 +127,12 @@ const AVAILABLE_TOOLS = toolDispatchSpecs.map(spec => spec.name);
  * const airport = await executeTool('getAirportByIata', { iataCode: 'LHR' });
  * ```
  */
+export async function executeTool<K extends ToolName>(
+    name: K,
+    ...args: {} extends ToolArgsMap[K] ? [args?: ToolArgsMap[K]] : [args: ToolArgsMap[K]]
+): Promise<ToolResultMap[K]>;
+// Known names are excluded here, or a call with wrong arguments would fall through to this overload.
+export async function executeTool<N extends string>(name: N extends ToolName ? never : N, args?: Args): Promise<unknown>;
 export async function executeTool(name: string, args: Args = {}): Promise<unknown> {
     // Own properties only: "constructor", "toString" or "__proto__" must not resolve to
     // something inherited from Object.prototype.
