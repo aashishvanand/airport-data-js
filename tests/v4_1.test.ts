@@ -662,6 +662,20 @@ describe('Input validation and edge cases', () => {
         await expect(lib.findNearestAirports(0, 0, { limit: 1.5 })).rejects.toThrow('Invalid limit');
     });
 
+    test('isDst ignores a summer zone name when the offset is constant all year', async () => {
+        // Newer ICU versions call Punta Arenas "Chile Summer Time" all year; force that name on every Node version.
+        const original = Intl.DateTimeFormat.prototype.formatToParts;
+        const spy = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockImplementation(function (this: Intl.DateTimeFormat, date) {
+            return original.call(this, date).map(part => (part.type === 'timeZoneName' ? { ...part, value: 'Chile Summer Time' } : part));
+        });
+        try {
+            expect((await lib.getLocalTime('DPB', '2020-07-15T12:00:00Z')).isDst).toBe(false);
+            expect(spy.mock.results.some(r => r.value.some((part: { value: string }) => part.value === 'Chile Summer Time'))).toBe(true);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
     test('code lookups accept lowercase and padded input', async () => {
         expect((await lib.getAirportByIata('lhr'))[0].icao).toBe('EGLL');
         expect((await lib.getAirportByIata(' LHR '))[0].iata).toBe('LHR');
