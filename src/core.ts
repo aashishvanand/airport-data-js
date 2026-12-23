@@ -1,6 +1,6 @@
 import { ungzip } from 'pako';
 import { currentTimeZoneName } from './tz_renames';
-import { clearPayload, getPayload, getPayloadMeta } from './state';
+import { clearPayload, getPayload, getPayloadMeta, type CompressedPayload } from './state';
 
 // ============================================================================
 // Types & Interfaces
@@ -400,16 +400,46 @@ function fromColumns(parsed: Airport[] | Record<string, unknown[]>): Airport[] {
     return rows;
 }
 
+const SHARED_ROWS_KEY = Symbol.for('airport-data-js.rows');
+
 /**
- * Decompresses the gzipped airport data into a usable array.
+ * Rows shared by every copy of this module in the process, keyed by payload object.
+ * In Node the CJS and ESM bundles load the same `payload.*.js` module, so an app that
+ * ends up with both decompresses the data once. The full and lite payloads are
+ * different objects, as are those of two installed versions, so they never mix.
+ * Rows are never mutated: every public function returns copies.
+ * @private
+ */
+function sharedRows(): WeakMap<CompressedPayload, Airport[]> {
+    const holder = globalThis as { [SHARED_ROWS_KEY]?: WeakMap<CompressedPayload, Airport[]> };
+    const existing = holder[SHARED_ROWS_KEY];
+    if (existing instanceof WeakMap) return existing;
+    const created = new WeakMap<CompressedPayload, Airport[]>();
+    try {
+        // Non-enumerable, so it stays out of the way of code that lists globals.
+        Object.defineProperty(globalThis, SHARED_ROWS_KEY, { value: created, configurable: true, writable: true });
+    } catch {
+        // A frozen global (e.g. SES): each copy keeps its own rows.
+    }
+    return created;
+}
+
+/**
+ * Decompresses the gzipped airport data into a usable array, or reuses the rows
+ * another copy of this module already built from the same payload.
  * Lazy loads the data on first access.
  * @private
  */
 function getData(): Airport[] {
     if (!airportsData) {
-        const bytes = base64ToBytes(getPayload().gzip);
-        const json = gunzipToText(bytes);
-        airportsData = fromColumns(JSON.parse(json));
+        const payload = getPayload();
+        const shared = sharedRows();
+        let rows = shared.get(payload);
+        if (!rows) {
+            rows = fromColumns(JSON.parse(gunzipToText(base64ToBytes(payload.gzip))));
+            shared.set(payload, rows);
+        }
+        airportsData = rows;
         // The 1.2 MB base64 string is no longer needed once the rows exist.
         clearPayload();
     }
