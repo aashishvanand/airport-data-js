@@ -43,6 +43,7 @@ const SEATSAERO_JSON = path.join(ROOT, 'data_source/seatsaero_new.json');
 /** IATA metro assignments that the city-code source is missing (keyed by airport IATA). */
 const CITY_CODE_OVERRIDES: Record<string, string> = {
     ALY: 'ALY', // Borg El Arab took over ALY in 2025-2026; the source still lists it as HBE
+    BSZ: 'BSZ', // Bishkek changed its code from FRU in August 2025; the source still lists it as FRU
     EWR: 'NYC',
     JPN: 'WAS', // Pentagon; the source lists OCW (Washington, NC)
     LNQ: 'LNQ', // coordinates corrected; the source still has the old position

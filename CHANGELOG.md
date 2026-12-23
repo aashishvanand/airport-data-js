@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tool schemas and `executeTool` dispatch metadata are generated from a single source (`TOOL_SPECS` in `src/tools.ts`)** ([#255](https://github.com/aashishvanand/airport-data-js/issues/255)), removing hand-written argument mapping in `src/execute.ts` and sharing `TOOL_FILTER_KEYS`. `airportTools` remains pure JSON Schema with no dispatch properties.
 - **Cleared foreign ICAO codes, ICAO-derived tracker URLs, and bogus elevations on 13 Dutch rail/bus station records** (`QAR`, `QNQ`, `QPT`, `QYC`, `QYE`, `QYH`, `QYI`, `QYL`, `QYM`, `QYP`, `QYT`, `QYV`, `QYZ`) ([#270](https://github.com/aashishvanand/airport-data-js/issues/270)). Added country ICAO prefix validation (starting with `NL` → `EH` and an allow-list) to `scripts/check_duplicates.ts`.
 - **`getLocalTime().isDst` handles years when a zone's standard offset changes partway through** ([#240](https://github.com/aashishvanand/airport-data-js/issues/240)). Almaty (Jan–Feb 2024), Juba (Jan 2021), and São Tomé (2018) no longer report as DST, and Grand Turk (2018) correctly marks summer `-04:00` (EDT) as DST and winter `-05:00` (EST) / Jan–Mar `-04:00` (AST) as standard. Morocco's Ramadan shift remains DST and Moscow after October 2014 remains standard.
+- **Bishkek (BSZ) has a city code again.** `city_code` was empty after the airport's code changed from `FRU`; it is now `BSZ`, and a data refresh keeps it.
 
 ## [4.1.2] - 2026-12-04
 

@@ -913,6 +913,8 @@ describe('Reassigned airport codes', () => {
         expect(bsz.icao).toBe('UCFM');
         expect(bsz.airport).toBe('Manas International Airport');
         expect(bsz.flightradar24_url).toContain('/BSZ');
+        expect(bsz.city_code).toBe('BSZ');
+        expect((await lib.getAirportsByCityCode('BSZ')).map((a: Airport) => a.iata)).toEqual(['BSZ']);
         await expect(lib.getAirportByIata('FRU')).rejects.toThrow(/No data found/);
     });
 });
