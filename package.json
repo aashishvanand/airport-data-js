@@ -40,6 +40,17 @@
       },
       "default": "./lib/tools.js"
     },
+    "./runways": {
+      "import": {
+        "types": "./types/runways.d.mts",
+        "default": "./lib/runways.mjs"
+      },
+      "require": {
+        "types": "./types/runways.d.ts",
+        "default": "./lib/runways.js"
+      },
+      "default": "./lib/runways.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -72,6 +83,7 @@
     "build:esm-types": "tsx scripts/build_esm_types.ts",
     "refresh:data": "tsx scripts/refresh_ourairports.ts",
     "refresh:local-names": "tsx scripts/build_local_names.ts",
+    "refresh:runways": "tsx scripts/build_runways.ts",
     "upgrade:https": "tsx scripts/upgrade_https.ts"
   },
   "repository": {

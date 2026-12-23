@@ -15,6 +15,7 @@ import path from 'node:path';
 const SOURCES = [
     ['airports.data.json', 'payload.full.js'],
     ['airports.lite.data.json', 'payload.lite.js'],
+    ['runways.data.json', 'payload.runways.js'],
 ] as const;
 
 const SRC_DIR = path.join(__dirname, '../src');

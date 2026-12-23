@@ -5,6 +5,7 @@ module.exports = {
   entry: {
     index: './.tsbuild-esm/index.js',
     lite: './.tsbuild-esm/lite.js',
+    runways: './.tsbuild-esm/runways.js',
     tools: './.tsbuild-esm/tools.js'
   },
   target: ['web', 'es2020'],
@@ -26,7 +27,8 @@ module.exports = {
   // Share the CJS payload files with the CJS bundle; Node/bundlers handle the interop.
   externals: {
     './airports.data.json': 'module ./payload.full.js',
-    './airports.lite.data.json': 'module ./payload.lite.js'
+    './airports.lite.data.json': 'module ./payload.lite.js',
+    './runways.data.json': 'module ./payload.runways.js'
   },
   module: {
     rules: [

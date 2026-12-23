@@ -14,7 +14,8 @@ npm install airport-data-js
 |--------|----------|-----------------|
 | `airport-data-js` | Full dataset (~18,800 airports, all fields) | ~1.3 MB |
 | `airport-data-js/lite` | Same API, only airports with an IATA code (~10,200), without the `wikipedia`/`website`/tracker URL fields; coordinates rounded to 4 decimals (~11 m) | ~540 KB |
-| `airport-data-js/tools` | LLM tool definitions (JSON Schema) | ~12 KB |
+| `airport-data-js/runways` | [`getRunways(code)`](#runways): runways of ~13,700 airports. Works on its own, without the airport dataset | ~310 KB |
+| `airport-data-js/tools` | LLM tool definitions (JSON Schema) | ~17 KB |
 
 Both CommonJS and ES modules are supported:
 
@@ -527,6 +528,31 @@ const operational = await isAirportOperational('SIN'); // true
 const notOperational = await isAirportOperational('SOME_SMALL_AIRPORT'); // false
 ```
 
+### Runways
+
+`airport-data-js/runways` is a separate import, so its data is only loaded by apps that use it.
+
+#### `getRunways(code)`
+Returns the runways of an airport by IATA or ICAO code, open ones first and the longest first within each group. Returns `[]` when the airport has no runway data, and throws `AirportNotFoundError` for an unknown code.
+
+```javascript
+import { getRunways } from 'airport-data-js/runways';
+
+const runways = await getRunways('LHR');
+// [
+//   {
+//     ident: '09L/27R', le_ident: '09L', he_ident: '27R',
+//     length_ft: 12799, width_ft: 164,   // null when unknown
+//     surface: 'ASP',                    // as written in the source
+//     surface_type: 'asphalt',           // for filtering, see below
+//     lighted: true, closed: false
+//   },
+//   ...
+// ]
+```
+
+`surface_type` is one of `asphalt`, `concrete`, `paved` (a mix, or not specified further), `gravel`, `grass`, `dirt`, `water`, `ice`, `other` or `unknown`. Closed runways are included; filter on `closed` to leave them out. Lengths come straight from OurAirports and can differ from an airport's `runway_length`.
+
 ## Error Handling
 
 Query functions return promises. Errors have a stable `code`, so there is no need to compare messages:
@@ -717,6 +743,7 @@ airport-data-js/
 │   ├── index.ts                  # Full entry point: registers the full dataset
 │   ├── lite.ts                   # Lite entry point: registers the lite dataset
 │   ├── errors.ts                 # Error classes and the v5 opt-in
+│   ├── runways.ts                # Runways entry point
 │   ├── state.ts                  # Holds the dataset registered by the entry point
 │   ├── tools.ts                  # LLM tool-definition exports
 │   ├── airports.data.json        # Gzip+base64 columnar dataset (generated)
@@ -760,6 +787,7 @@ Scripts are plain TypeScript run directly via [`tsx`](https://github.com/private
 | `npm run build:payload` | Write the shared dataset modules (`lib/payload.full.js`, `lib/payload.lite.js`) |
 | `npm run refresh:data` | Diff against the latest OurAirports export (dry run; add `-- --write` to save, `-- --add FSH,BZJ` to force-add codes) |
 | `npm run refresh:local-names` | Update airport names in local scripts from the latest OurAirports export |
+| `npm run refresh:runways` | Rebuild the runway data from the latest OurAirports export (run it after adding airports) |
 | `npm run upgrade:https` | Probe `http://` links and upgrade hosts that support HTTPS (dry run; add `-- --write` to save) |
 | `npm run check:duplicates` | Validate the dataset: duplicate IATA/ICAO codes, coordinate ranges, continent/type enums, country code format, `scheduled_service`/`utc` types, plus a data-completeness report |
 | `npm run generate:json` | Regenerate `data/airports.json` from `data/airports.csv` |
@@ -786,9 +814,10 @@ To add or update airport entries by hand:
 1. Edit `data/airports.json` directly (or run `npm run refresh:data -- --write`)
 2. Optionally run `npm run upgrade:https -- --write` to upgrade links on hosts that serve HTTPS
 3. Run `npm run generate:compressed` to regenerate `src/airports.data.json`
-4. Run `npm run check:duplicates` to validate the dataset (it reads the compressed file)
-5. Run `npm test` to verify the changes
-6. Submit a pull request with both the JSON and generated data changes
+4. After adding airports or changing codes, run `npm run refresh:runways` so `airport-data-js/runways` knows them
+5. Run `npm run check:duplicates` to validate the dataset (it reads the compressed file)
+6. Run `npm test` to verify the changes
+7. Submit a pull request with both the JSON and generated data changes
 
 ## Publishing a New Version
 

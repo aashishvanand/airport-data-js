@@ -1,8 +1,8 @@
 import { BoundedCache } from './bounded_cache';
 import { AirportNotFoundError, noMatches, unknownAirport, ValidationError } from './errors';
+import { base64ToBytes, gunzipToText } from './gzip';
 import { hasLocalScript, localAirportNames, localCityCodes, localLength, normalizeLocal } from './local_names';
 import { SearchIndex } from './search_index';
-import { ungzip } from 'pako';
 import {
     greatCircleGeometry,
     initialBearing,
@@ -386,42 +386,6 @@ function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
         Math.sin(dLon / 2) * Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return EARTH_RADIUS_KM * c;
-}
-
-/**
- * Decodes a base64 string into raw bytes.
- * Uses the `atob` global, available in both Node.js (16+) and browsers.
- * @private
- */
-function base64ToBytes(base64: string): Uint8Array {
-    // Node, Bun and Deno decode base64 natively and much faster than atob.
-    const BufferCtor = (globalThis as { Buffer?: { from(input: string, encoding: string): Uint8Array } }).Buffer;
-    if (BufferCtor) return BufferCtor.from(base64, 'base64');
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
-}
-
-/**
- * Decompresses a gzip payload to text. Node's built-in zlib is used when available
- * (much faster than pako); the browser bundle falls back to pako.
- * @private
- */
-function gunzipToText(bytes: Uint8Array): string {
-    const getBuiltinModule = (globalThis as {
-        process?: { getBuiltinModule?: (id: string) => { gunzipSync(input: Uint8Array): Uint8Array } };
-    }).process?.getBuiltinModule;
-    if (typeof getBuiltinModule === 'function') {
-        try {
-            return new TextDecoder().decode(getBuiltinModule('zlib').gunzipSync(bytes));
-        } catch {
-            // Edge runtimes can expose `process` without zlib; fall through to pako.
-        }
-    }
-    return ungzip(bytes, { toText: true } as const);
 }
 
 /**
