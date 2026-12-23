@@ -104,7 +104,8 @@ async function main(): Promise<void> {
         const source = [...(rowsByCode.get(icao) ?? []), ...(rowsByCode.get(iata) ?? [])].find(row =>
             runwaysByIdent.has(row.ident)
             && Math.abs(Number(row.latitude_deg) - latitude) < MAX_OFFSET_DEGREES
-            && Math.abs(Number(row.longitude_deg) - longitude) < MAX_OFFSET_DEGREES);
+            // Wrapped, so 179.9 and -179.9 are 0.2 degrees apart.
+            && Math.abs((Number(row.longitude_deg) - longitude + 540) % 360 - 180) < MAX_OFFSET_DEGREES);
         const rows = source ? runwaysByIdent.get(source.ident)! : [];
         return [...rows].sort((a, b) =>
             Number(a.closed) - Number(b.closed) || (feet(b.length_ft) ?? 0) - (feet(a.length_ft) ?? 0));
