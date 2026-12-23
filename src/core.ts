@@ -1,4 +1,5 @@
 import { BoundedCache } from './bounded_cache';
+import { SearchIndex } from './search_index';
 import { ungzip } from 'pako';
 import { currentTimeZoneName } from './tz_renames';
 import { clearPayload, getPayload, getPayloadMeta } from './state';
@@ -297,6 +298,7 @@ let cityCodeIndex: Map<string, Airport[]> | null = null;
 let airportIndex: Map<Airport, number> | null = null;
 let importanceScores: number[] | null = null;
 let searchKeys: SearchKey[] | null = null;
+let searchIndex: SearchIndex | null = null;
 const continentSortCache = new Map<string, Airport[]>();
 
 interface SearchKey {
@@ -614,6 +616,17 @@ function getSearchKeys(): SearchKey[] {
         });
     }
     return searchKeys;
+}
+
+/**
+ * Builds and returns the index that finds candidate rows for {@link _search}.
+ * @private
+ */
+function getSearchIndex(): SearchIndex {
+    if (!searchIndex) {
+        searchIndex = new SearchIndex(getSearchKeys(), getData().map(({ iata, icao }) => ({ iata: iata || '', icao: icao || '' })));
+    }
+    return searchIndex;
 }
 
 /**
@@ -1421,6 +1434,28 @@ const MATCH_SCORES: Record<SearchMatchType, number> = {
 };
 
 /**
+ * With fewer rows than this left by the country and type filters, scoring them all is
+ * cheaper than looking up candidates in the whole dataset.
+ * @private
+ */
+const MAX_ROWS_TO_SCAN = 1000;
+
+/**
+ * The rows left by the country and type filters if there are few of them, else null.
+ * @private
+ */
+function filteredRows(countryCode: string | undefined, types: Set<string> | null): number[] | null {
+    const lists: Airport[][] = [];
+    if (countryCode) lists.push(getCountryIndex().get(countryCode) ?? []);
+    if (types) lists.push([...types].flatMap(type => getTypeIndex().get(type) ?? []));
+    if (lists.length === 0) return null;
+    const smallest = lists.reduce((a, b) => (b.length < a.length ? b : a));
+    if (smallest.length > MAX_ROWS_TO_SCAN) return null;
+    const index = getAirportIndex();
+    return smallest.map(airport => index.get(airport)!);
+}
+
+/**
  * Internal ranked search returning references (no copies).
  * @private
  */
@@ -1499,9 +1534,9 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
         return best;
     };
 
-    for (let i = 0; i < data.length; i++) {
+    const scoreRow = (i: number, allowFuzzy: boolean): void => {
         const airport = data[i];
-        if (!passes(airport)) continue;
+        if (!passes(airport)) return;
 
         const key = keys[i];
         let score = -1;
@@ -1548,8 +1583,25 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
             }
         }
 
-        if (score < 0) continue;
+        if (score < 0) return;
         scored.push({ airport, score: score + scores[i], matchType, i });
+    };
+
+    const fewRows = filteredRows(options.country_code, typeFilter);
+    if (fewRows) {
+        for (const i of fewRows) scoreRow(i, allowFuzzy);
+    } else {
+        const exact = getSearchIndex().exactCandidates(q, qTokens, upper);
+        // Rows that share the query as their city code match on nothing else.
+        for (const airport of getCityCodeIndex().get(upper) ?? []) exact.add(getAirportIndex().get(airport)!);
+        for (const i of exact) scoreRow(i, false);
+        // Every typo match ranks below every other match, so it only matters if there is room.
+        if (allowFuzzy && maxEdits > 0 && scored.length < limit) {
+            const matched = new Set(scored.map(entry => entry.i));
+            for (const i of getSearchIndex().typoCandidates(q, qTokens, maxEdits)) {
+                if (!matched.has(i)) scoreRow(i, true);
+            }
+        }
     }
 
     // Metro expansion: an exact city match ("new york") also pulls in the other airports of

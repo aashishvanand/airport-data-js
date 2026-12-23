@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 🚀 Performance
 
 - **`findNearestAirport` reuses the latitude-sorted index** built for nearby searches instead of scanning every airport when no filters are given. Results are unchanged; airports outside the latitude band around the best match so far are skipped. The benchmark script now measures nearest-airport lookups so dataset growth stays visible.
+- **`search` and `getAutocompleteSuggestions` look up candidate airports in an index** ([#249](https://github.com/aashishvanand/airport-data-js/issues/249)) instead of checking all 18,765. Typical searches take well under 1 ms instead of 2-13 ms. Results and ranking are unchanged. Typos are only looked for when there is room left in the results, and searches narrowed to a small country or type check just those airports.
 - **Repeated time functions are faster** ([#251](https://github.com/aashishvanand/airport-data-js/issues/251)). `getLocalTime` takes about 6 µs instead of 21 µs for a zone it has seen, and `formatAirportTime` about 1.5 µs instead of 28 µs for the same options. Formatters and yearly offsets are kept in caches of limited size. `getAirportCount` counts matches without building an array, and city lookups reuse the importance scores computed for `search`.
 
 ### 🐛 Fixes
