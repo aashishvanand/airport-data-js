@@ -174,7 +174,7 @@ airportsData.forEach(airport => {
         badIcaoFormat.push({ code: label, reason: `icao=${JSON.stringify(airport.icao)}` });
     }
     const expectedPrefixes = COUNTRY_ICAO_PREFIXES[airport.country_code];
-    if (expectedPrefixes && airport.icao && !ICAO_PREFIX_ALLOWLIST.has(airport.icao) && !ICAO_PREFIX_ALLOWLIST.has(airport.iata)
+    if (expectedPrefixes && typeof airport.icao === 'string' && airport.icao && !ICAO_PREFIX_ALLOWLIST.has(airport.icao) && !ICAO_PREFIX_ALLOWLIST.has(airport.iata)
         && !expectedPrefixes.some(prefix => airport.icao.startsWith(prefix))) {
         badIcaoPrefix.push({ code: label, reason: `country_code="${airport.country_code}" expects ICAO prefix ${expectedPrefixes.join('/')} but got "${airport.icao}"` });
     }
