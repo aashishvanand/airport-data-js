@@ -93,6 +93,7 @@ export interface ToolArgsMap {
     getAirportsByCityCode: { cityCode: string };
     getUtcOffset: { code: string; date?: string };
     getLocalTime: { code: string; date?: string };
+    convertAirportTime: { fromCode: string; toCode: string; date?: string };
     formatAirportTime: { code: string } & api.FormatAirportTimeOptions;
 }
 

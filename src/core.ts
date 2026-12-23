@@ -269,6 +269,16 @@ export interface AirportLocalTime {
     isDst: boolean;
 }
 
+/** One instant shown at two airports, returned by {@link convertAirportTime}. */
+export interface AirportTimeConversion {
+    /** Local time at the first airport. */
+    from: AirportLocalTime;
+    /** Local time at the second airport. */
+    to: AirportLocalTime;
+    /** Hours the second airport is ahead of the first at that instant (negative when behind). */
+    differenceHours: number;
+}
+
 /** Options for {@link formatAirportTime}: any Intl.DateTimeFormat option plus `date` and `locale`. */
 export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
     /** The instant to format (default: now). */
@@ -1943,6 +1953,35 @@ export async function getLocalTime(code: string, date?: DateInput): Promise<Airp
         utcOffsetString: offsetStr,
         isDst,
     };
+}
+
+/**
+ * Shows one instant in the local time of two airports, with the difference between them.
+ *
+ * `date` is an instant, as in {@link getLocalTime}, not a wall-clock time at the first
+ * airport. In strings, include `Z` or an offset: `"2026-07-01T09:00:00-04:00"` is 9:00 at
+ * JFK in summer. Without one, JavaScript reads the string in the machine's own time zone.
+ *
+ * @param fromCode - IATA or ICAO code of the first airport.
+ * @param toCode - IATA or ICAO code of the second airport.
+ * @param date - The instant to convert (default: now).
+ * @returns Local time at both airports, or null if either is not found.
+ * @throws If the date is invalid.
+ *
+ * @example
+ * ```typescript
+ * const t = await convertAirportTime('JFK', 'LHR', '2026-07-01T09:00:00-04:00');
+ * console.log(t?.from.time);        // "09:00:00"
+ * console.log(t?.to.time);          // "14:00:00"
+ * console.log(t?.differenceHours);  // 5
+ * ```
+ */
+export async function convertAirportTime(fromCode: string, toCode: string, date?: DateInput): Promise<AirportTimeConversion | null> {
+    // Resolved once, so both sides describe the same instant when `date` is omitted.
+    const instant = toDate(date);
+    const [from, to] = await Promise.all([getLocalTime(fromCode, instant), getLocalTime(toCode, instant)]);
+    if (!from || !to) return null;
+    return { from, to, differenceHours: to.utcOffset - from.utcOffset };
 }
 
 /**

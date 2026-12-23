@@ -228,6 +228,18 @@ await getLocalTime('LHR', '2026-07-01T12:00:00Z');
 // }
 ```
 
+#### `convertAirportTime(fromCode, toCode, date)`
+Shows one instant in the local time of two airports. Returns `null` if either airport is unknown.
+
+```javascript
+const t = await convertAirportTime('JFK', 'LHR', '2026-07-01T09:00:00-04:00');
+t.from.time;        // "09:00:00"
+t.to.time;          // "14:00:00"
+t.differenceHours;  // 5
+```
+
+`date` is an instant, not a wall-clock time at the first airport, so include `Z` or an offset in strings.
+
 #### `formatAirportTime(code, options)`
 Formats a moment in the airport's local time. Accepts `date`, `locale` (default `en-US`) and any `Intl.DateTimeFormat` option; defaults to `{ dateStyle: 'medium', timeStyle: 'short' }`.
 
