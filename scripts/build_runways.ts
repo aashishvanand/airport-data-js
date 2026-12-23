@@ -1,6 +1,7 @@
 /**
  * Builds src/runways.data.json, the data of `airport-data-js/runways`, from the OurAirports
- * runway export (public domain) for the airports in data/airports.json.
+ * runway export (public domain) for the airports in data/airports.json, with the length
+ * corrections of scripts/runway_length.ts.
  * Run it after adding airports, so that their codes are known to that entry point.
  *
  * Usage: npm run refresh:runways [-- <local airports.csv> <local runways.csv>]
@@ -12,23 +13,13 @@ import { gzipSync } from 'node:zlib';
 import { parse } from 'csv-parse/sync';
 import type { RunwaySurfaceType } from '../src/runways';
 import { loadText } from './refresh_ourairports';
+import { createRunwayLookup, feet, type RunwayAirportRow } from './runway_length';
 
 const SOURCE = 'https://davidmegginson.github.io/ourairports-data';
 const ROOT = path.join(__dirname, '..');
 const OUTPUT = path.join(ROOT, 'src/runways.data.json');
-/** A code can be reused for another airport, so the position has to agree too. */
-const MAX_OFFSET_DEGREES = 0.5;
 /** Fewer than this means the source is truncated or changed shape. */
 const MIN_RUNWAYS = 15_000;
-
-interface AirportRow {
-    ident: string;
-    iata_code: string;
-    icao_code: string;
-    gps_code: string;
-    latitude_deg: string;
-    longitude_deg: string;
-}
 
 interface RunwayRow {
     airport_ident: string;
@@ -71,45 +62,18 @@ export function surfaceType(surface: string): RunwaySurfaceType {
     return types[0] ?? 'unknown';
 }
 
-/** A length in feet; blank, zero and negative cells are unknown. */
-function feet(value: string): number | null {
-    const n = Number(value);
-    return Number.isFinite(n) && n > 0 ? n : null;
-}
-
 async function main(): Promise<void> {
     const [airportsCsv, runwaysCsv] = await Promise.all([
         loadText(process.argv[2], `${SOURCE}/airports.csv`),
         loadText(process.argv[3], `${SOURCE}/runways.csv`),
     ]);
-    const rowsByCode = new Map<string, AirportRow[]>();
-    for (const row of parse(airportsCsv, { columns: true, bom: true }) as AirportRow[]) {
-        for (const code of new Set([row.ident, row.icao_code, row.gps_code, row.iata_code])) {
-            if (!code) continue;
-            const rows = rowsByCode.get(code);
-            if (rows) rows.push(row);
-            else rowsByCode.set(code, [row]);
-        }
-    }
-    const runwaysByIdent = new Map<string, RunwayRow[]>();
-    for (const row of parse(runwaysCsv, { columns: true, bom: true }) as RunwayRow[]) {
-        const rows = runwaysByIdent.get(row.airport_ident);
-        if (rows) rows.push(row);
-        else runwaysByIdent.set(row.airport_ident, [row]);
-    }
+    const runwaysOf = createRunwayLookup(
+        parse(airportsCsv, { columns: true, bom: true }) as RunwayAirportRow[],
+        parse(runwaysCsv, { columns: true, bom: true }) as RunwayRow[],
+    );
 
     const airports = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/airports.json'), 'utf8')) as AirportRecord[];
-    const perAirport = airports.map(({ iata, icao, latitude, longitude }) => {
-        // Entries for one place can repeat (such as a closed duplicate); take the first with runways.
-        const source = [...(rowsByCode.get(icao) ?? []), ...(rowsByCode.get(iata) ?? [])].find(row =>
-            runwaysByIdent.has(row.ident)
-            && Math.abs(Number(row.latitude_deg) - latitude) < MAX_OFFSET_DEGREES
-            // Wrapped, so 179.9 and -179.9 are 0.2 degrees apart.
-            && Math.abs((Number(row.longitude_deg) - longitude + 540) % 360 - 180) < MAX_OFFSET_DEGREES);
-        const rows = source ? runwaysByIdent.get(source.ident)! : [];
-        return [...rows].sort((a, b) =>
-            Number(a.closed) - Number(b.closed) || (feet(b.length_ft) ?? 0) - (feet(a.length_ft) ?? 0));
-    });
+    const perAirport = airports.map(runwaysOf);
 
     const runways = perAirport.flat();
     if (runways.length < MIN_RUNWAYS) {

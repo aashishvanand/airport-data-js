@@ -552,7 +552,7 @@ const runways = await getRunways('LHR');
 // ]
 ```
 
-`surface_type` is one of `asphalt`, `concrete`, `paved` (a mix, or not specified further), `gravel`, `grass`, `dirt`, `water`, `ice`, `other` or `unknown`. Closed runways are included; filter on `closed` to leave them out. Lengths come straight from OurAirports and can differ from an airport's `runway_length`.
+`surface_type` is one of `asphalt`, `concrete`, `paved` (a mix, or not specified further), `gravel`, `grass`, `dirt`, `water`, `ice`, `other` or `unknown`. Closed runways are included; filter on `closed` to leave them out. The first open runway matches the airport's `runway_length`, except for helipads and implausible lengths, which `runway_length` leaves out, and runways of unknown length (`length_ft: null`), where `runway_length` can hold an older value.
 
 ## Error Handling
 
@@ -788,7 +788,7 @@ Scripts are plain TypeScript run directly via [`tsx`](https://github.com/private
 | `npm run build:payload` | Write the shared dataset modules (`lib/payload.full.js`, `lib/payload.lite.js`) |
 | `npm run refresh:data` | Diff against the latest OurAirports export (dry run; add `-- --write` to save, `-- --add FSH,BZJ` to force-add codes) |
 | `npm run refresh:local-names` | Update airport names in local scripts from the latest OurAirports export |
-| `npm run refresh:runways` | Rebuild the runway data from the latest OurAirports export (run it after adding airports) |
+| `npm run refresh:runways` | Rebuild the runway data from the latest OurAirports export (run it after `refresh:data` or adding airports) |
 | `npm run upgrade:https` | Probe `http://` links and upgrade hosts that support HTTPS (dry run; add `-- --write` to save) |
 | `npm run check:duplicates` | Validate the dataset: duplicate IATA/ICAO codes, coordinate ranges, continent/type enums, country code format, `scheduled_service`/`utc` types, plus a data-completeness report |
 | `npm run generate:json` | Regenerate `data/airports.json` from `data/airports.csv` |
@@ -806,7 +806,7 @@ Scripts are plain TypeScript run directly via [`tsx`](https://github.com/private
 
 ### Updating Airport Data
 
-A [weekly workflow](.github/workflows/data-refresh.yml) compares the dataset with OurAirports every Monday without changing it, and opens an issue (label `data-refresh`) when there is something to review: new scheduled-service airports (with links to their OurAirports pages), newly assigned IATA codes on existing records, continent changes, city updates, and IATA codes that differ between the two. Airports are never added automatically. After checking them, run the workflow from the Actions tab with `mode: apply` and the checked IATA codes in `add` (e.g. `FSH,BZJ`); it opens a PR with those airports plus the routine updates. IATA mismatches are never changed automatically.
+A [weekly workflow](.github/workflows/data-refresh.yml) compares the dataset with OurAirports every Monday without changing it, and opens an issue (label `data-refresh`) when there is something to review: new scheduled-service airports (with links to their OurAirports pages), newly assigned IATA codes on existing records, continent changes, city updates, and IATA codes that differ between the two. Airports are never added automatically. After checking them, run the workflow from the Actions tab with `mode: apply` and the checked IATA codes in `add` (e.g. `FSH,BZJ`); it opens a PR with those airports plus the routine updates. IATA mismatches are never changed automatically. Elevation and runway length changes are counted in the report and applied with the rest, but do not open an issue on their own.
 
 Locally, `npm run refresh:data -- --no-auto-add` lists new airports as candidates instead of adding them, and `--add FSH,BZJ --write` adds only the listed ones.
 
@@ -815,7 +815,7 @@ To add or update airport entries by hand:
 1. Edit `data/airports.json` directly (or run `npm run refresh:data -- --write`)
 2. Optionally run `npm run upgrade:https -- --write` to upgrade links on hosts that serve HTTPS
 3. Run `npm run generate:compressed` to regenerate `src/airports.data.json`
-4. After adding airports or changing codes, run `npm run refresh:runways` so `airport-data-js/runways` knows them
+4. After running the refresh, adding airports or changing codes, run `npm run refresh:runways` so `airport-data-js/runways` has the same airports and runway lengths
 5. Run `npm run check:duplicates` to validate the dataset (it reads the compressed file)
 6. Run `npm test` to verify the changes
 7. Submit a pull request with both the JSON and generated data changes

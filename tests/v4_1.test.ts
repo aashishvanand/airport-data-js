@@ -214,11 +214,11 @@ describe('search', () => {
         const jfk: AirportSearchResult[] = await lib.search('John F Kenedy');
         expect(jfk[0].iata).toBe('JFK');
         expect(jfk[0].matchType).toBe('fuzzy');
-        expect(jfk[0].score).toBe(929.57);
+        expect(jfk[0].score).toBe(929.51);
         expect((await lib.search('Charles de Gaule'))[0].iata).toBe('CDG');
         expect((await lib.search('heathrow airprt'))[0].iata).toBe('LHR');
         // Two typos in a 19-letter query: each word within its budget, total within 2.
-        expect((await lib.search('Kenedy Internatonal'))[0].score).toBe(729.57);
+        expect((await lib.search('Kenedy Internatonal'))[0].score).toBe(729.51);
         // Every word must match: an unrelated word rules the airport out.
         expect((await lib.search('Kenedy zzzzzz')).map((a: Airport) => a.iata)).not.toContain('JFK');
         expect(await lib.search('John F Kenedy', { fuzzy: false })).toEqual([]);
