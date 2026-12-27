@@ -61,6 +61,12 @@ describe('search in local scripts (#259)', () => {
         expect(codes(await lib.search('पुणे'))).toContain('PNQ');
     });
 
+    test('a Tibetan subjoined consonant counts as a letter', async () => {
+        expect(codes(await lib.search('སྤ'))).toContain('PBH');
+        expect(codes(await lib.searchByName('སྤ'))).toContain('PBH');
+        await expect(lib.search('སི')).rejects.toThrow(/at least 2 letters or digits/);
+    });
+
     test('invisible joiners in a name do not matter', async () => {
         for (const query of ['فرودگاه بین\u200cالمللی آبادان', 'فرودگاه بینالمللی آبادان']) {
             expect(codes(await lib.searchByName(query))).toEqual(['ABD']);
