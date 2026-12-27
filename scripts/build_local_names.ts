@@ -77,7 +77,9 @@ async function main(): Promise<void> {
     console.log(`Wrote names of ${codes.length} airports to ${path.relative(ROOT, OUTPUT)}`);
 }
 
-main().catch(err => {
-    console.error('Error building local names:', err);
-    process.exit(1);
-});
+if (require.main === module) {
+    main().catch(err => {
+        console.error('Error building local names:', err);
+        process.exit(1);
+    });
+}

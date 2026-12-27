@@ -37,9 +37,19 @@ describe('executeTool dispatch', () => {
         const dynamicName: string = 'getAirportCount';
         const dynamic: unknown = await typedLib.executeTool(dynamicName, { country_code: 'SG' });
         expect(dynamic).toBeGreaterThan(0);
+        // Undeclared arguments and values typed as an interface are accepted.
+        await typedLib.executeTool('getAirportByIata', { iataCode: 'LHR', extra: 1 });
+        const filters: import('../src/index').AirportFilters = { country_code: 'SG' };
+        await typedLib.executeTool('findAirports', filters);
         // Wrong or missing arguments for a known name are compile errors (checked by typecheck:tests).
         // @ts-expect-error misspelled argument
         await expect(typedLib.executeTool('getAirportByIata', { iata: 'LHR' })).rejects.toThrow(/iataCode is required/);
+        // @ts-expect-error wrong type
+        await expect(typedLib.executeTool('getAirportByIata', { iataCode: 1, extra: 1 })).rejects.toThrow(/iataCode must be a string/);
+        // @ts-expect-error the tool takes a date string only
+        await expect(typedLib.executeTool('formatAirportTime', { code: 'LHR', date: 0 })).rejects.toThrow(/date must be a string/);
+        // @ts-expect-error the tool takes one locale only
+        await expect(typedLib.executeTool('formatAirportTime', { code: 'LHR', locale: ['en-US'] })).rejects.toThrow(/locale must be a string/);
         // @ts-expect-error missing arguments
         await expect(typedLib.executeTool('getAirportByIata')).rejects.toThrow(/iataCode is required/);
     });
@@ -141,6 +151,19 @@ describe('executeTool argument validation', () => {
         const london = await lib.executeTool('findAirports', { city: 'London' });
         expect(london.length).toBeGreaterThan(0);
         expect(london.every((a: { city: string }) => a.city === 'London')).toBe(true);
+    });
+
+    test('a "__proto__" argument does not become the prototype', async () => {
+        const total = await lib.getAirportCount();
+        expect(await lib.executeTool('getAirportCount', JSON.parse('{"__proto__":{"continent":"XX"}}'))).toBe(total);
+        expect(await lib.executeTool('formatAirportTime', JSON.parse('{"code":"LHR","date":"2026-07-01T12:00:00Z","__proto__":{"locale":"de-DE"}}')))
+            .toBe(await lib.formatAirportTime('LHR', { date: '2026-07-01T12:00:00Z' }));
+    });
+
+    test('non-enumerable arguments reach the function', async () => {
+        const args = Object.defineProperties({}, { lat: { value: 51.47 }, lon: { value: -0.45 }, radiusKm: { value: 5 } });
+        const nearby = await lib.executeTool('findNearbyAirports', args);
+        expect(nearby.map((a: { iata: string }) => a.iata)).toContain('LHR');
     });
 
     test.each([null, [], 'LHR'])('non-object arguments %j are rejected or treated as empty', async (args) => {

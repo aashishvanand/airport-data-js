@@ -1,8 +1,9 @@
 /**
  * Runtime check of tool arguments against the JSON Schemas in `./tools`, so
  * `executeTool` can be handed LLM-generated calls directly. Covers the keywords the
- * schemas use: type, required, additionalProperties: false, enum, minimum, maximum,
- * minLength, maxLength, pattern, items, minItems, maxItems.
+ * schemas use: type, required, enum, minimum, maximum, minLength, maxLength, pattern,
+ * items, minItems, maxItems. Undeclared arguments are accepted for compatibility, although
+ * the schemas set additionalProperties: false.
  */
 import type { ToolDefinition, ToolProperty } from './tools';
 
@@ -78,7 +79,7 @@ function checkProperty(name: string, value: unknown, schema: ToolProperty): stri
     return null;
 }
 
-/** Returns the problems with `args` for `tool` (empty when valid). */
+/** Returns the problems with `args` for `tool` (empty when valid). Undeclared arguments are not a problem. */
 export function validateToolArgs(tool: ToolDefinition, args: unknown): string[] {
     if (args === null || typeof args !== 'object' || Array.isArray(args)) {
         return [`arguments must be an object, got ${describe(args)}`];
@@ -106,6 +107,11 @@ function isNormalized(schema: Pick<ToolProperty, 'type' | 'enum' | 'pattern'>): 
     return schema.type === 'string' && (schema.enum !== undefined || schema.pattern !== undefined);
 }
 
+/** Sets an own property, also for a key like `__proto__` that assignment would treat as the prototype. */
+export function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+    Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
 /**
  * A copy of `args` (already validated) in which every declared value that was checked
  * in normalized form (enum and pattern strings, and arrays of them) is replaced by
@@ -113,15 +119,17 @@ function isNormalized(schema: Pick<ToolProperty, 'type' | 'enum' | 'pattern'>): 
  * becomes `'runway'`). Other values, undeclared arguments included, are kept as given.
  */
 export function canonicalToolArgs(tool: ToolDefinition, args: Record<string, unknown>): Record<string, unknown> {
-    const out: Record<string, unknown> = Object.assign(Object.create(Object.getPrototypeOf(args)), args);
+    const out: Record<string, unknown> = Object.create(Object.getPrototypeOf(args));
+    // Non-enumerable arguments too: the check has accepted them.
+    for (const key of Object.getOwnPropertyNames(args)) setOwn(out, key, args[key]);
     const { properties } = tool.parameters;
     for (const key of Object.keys(properties)) {
         const value = args[key];
         const schema = properties[key];
         if (typeof value === 'string' && isNormalized(schema)) {
-            out[key] = normalized(key, value);
+            setOwn(out, key, normalized(key, value));
         } else if (Array.isArray(value) && schema.items && isNormalized(schema.items)) {
-            out[key] = value.map(item => (typeof item === 'string' ? normalized(key, item) : item));
+            setOwn(out, key, value.map(item => (typeof item === 'string' ? normalized(key, item) : item)));
         }
     }
     return out;

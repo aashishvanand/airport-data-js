@@ -56,6 +56,11 @@ describe('search in local scripts (#259)', () => {
         await expect(lib.searchByName('𠮷')).rejects.toThrow(/at least 2 letters or digits/);
     });
 
+    test('a letter with a vowel mark is one character', async () => {
+        await expect(lib.search('कि')).rejects.toThrow(/at least 2 letters or digits/);
+        expect(codes(await lib.search('पुणे'))).toContain('PNQ');
+    });
+
     test('invisible joiners in a name do not matter', async () => {
         for (const query of ['فرودگاه بین\u200cالمللی آبادان', 'فرودگاه بینالمللی آبادان']) {
             expect(codes(await lib.searchByName(query))).toEqual(['ABD']);

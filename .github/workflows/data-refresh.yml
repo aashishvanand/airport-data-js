@@ -120,14 +120,21 @@ jobs:
         env:
           EXTRA_ADD: ${{ inputs.add }}
         run: |
-          ARGS=(--write --no-auto-add --summary "$RUNNER_TEMP/summary.md")
+          # One download for both, so that the airports and their runways come from the same export.
+          CSV_DIR="$RUNNER_TEMP/ourairports"
+          npm run download:ourairports -- "$CSV_DIR"
+          ARGS=(--write --no-auto-add --summary "$RUNNER_TEMP/summary.md" --csv "$CSV_DIR/airports.csv" --runways "$CSV_DIR/runways.csv")
           if [ -n "$EXTRA_ADD" ]; then ARGS+=(--add "$EXTRA_ADD"); fi
           npm run refresh:data -- "${ARGS[@]}"
+          npm run refresh:runways -- "$CSV_DIR/airports.csv" "$CSV_DIR/runways.csv"
+          if ! git diff --quiet -- src/runways.data.json; then
+            printf '\n- Runway details (`getRunways()`) updated\n' >> "$RUNNER_TEMP/summary.md"
+          fi
 
       - name: Check for changes
         id: diff
         run: |
-          if git diff --quiet -- data/airports.json; then
+          if git diff --quiet -- data/airports.json src/runways.data.json; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "No dataset changes." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -138,8 +145,7 @@ jobs:
       - name: Regenerate, validate, build and test
         if: steps.diff.outputs.changed == 'true'
         run: |
-          npm run generate:compressed
-          npm run refresh:runways
+          git diff --quiet -- data/airports.json || npm run generate:compressed
           npm run check:duplicates
           npm run build
           npm test

@@ -86,9 +86,9 @@ export function normalizeLocal(text: string): string {
         .trim();
 }
 
-/** Number of characters in normalized text, counting a letter with its accents as one. */
+/** Number of characters in normalized text, counting a letter with its accents and vowel marks as one. */
 export function localLength(normalized: string): number {
-    return [...normalized.normalize('NFC')].length;
+    return [...normalized.normalize('NFC').replace(/\p{M}/gu, '')].length;
 }
 
 let cityCodes: Map<string, string[]> | null = null;

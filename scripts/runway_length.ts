@@ -135,8 +135,10 @@ export function applyRunwayLengths(
         const plausible = (value: number | null) => (value !== null && isPlausibleRunwayLength(value, airport.type) ? value : null);
         const current = airport.runway_length ?? null;
         const longest = runwaysOf(airport)[0];
-        const reference = RUNWAY_LENGTH_OVERRIDES[String(airport.icao)]?.lengthFt
-            ?? (longest && longest.closed !== '1' ? plausible(feet(longest.length_ft)) : null);
+        // The lookup has applied the override; it is only needed here when there is no usable runway.
+        const reference = (longest && longest.closed !== '1' ? plausible(feet(longest.length_ft)) : null)
+            ?? RUNWAY_LENGTH_OVERRIDES[String(airport.icao)]?.lengthFt
+            ?? null;
         const next = reference ?? plausible(current);
         if (next === current) stats.unchanged++;
         else if (next === null) stats.cleared++;

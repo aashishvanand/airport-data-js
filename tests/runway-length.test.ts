@@ -51,7 +51,18 @@ describe('scripts/runway_length', () => {
 
     test('runways stay longest first when another is longer than the override', () => {
         const lookup = createRunwayLookup([row({ ident: 'LEVC' })], [runway('LEVC', '12000'), runway('LEVC', '11000')]);
-        expect(lookup(airport({ icao: 'LEVC' })).map(r => r.length_ft)).toEqual(['11000', '10548']);
+        const target = airport({ icao: 'LEVC' });
+        expect(lookup(target).map(r => r.length_ft)).toEqual(['11000', '10548']);
+        applyRunwayLengths([target], lookup);
+        expect(target.runway_length).toBe(11000);
+    });
+
+    test('an override also applies without a usable runway', () => {
+        for (const runways of [[], [runway('LEVC', '8858', '1')]]) {
+            const target = airport({ icao: 'LEVC', runway_length: 8858 });
+            applyRunwayLengths([target], createRunwayLookup([row({ ident: 'LEVC' })], runways));
+            expect(target.runway_length).toBe(10548);
+        }
     });
 });
 

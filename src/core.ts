@@ -380,10 +380,11 @@ function toRad(deg: number): number {
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const dLat = toRad(lat2 - lat1);
     const dLon = toRad(lon2 - lon1);
-    const a =
+    // Rounding can take this just above 1 for antipodal points, which would give NaN below.
+    const a = Math.min(1,
         Math.sin(dLat / 2) * Math.sin(dLat / 2) +
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        Math.sin(dLon / 2) * Math.sin(dLon / 2));
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return EARTH_RADIUS_KM * c;
 }
