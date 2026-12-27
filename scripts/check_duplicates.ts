@@ -12,6 +12,7 @@ import { gunzipSync } from 'node:zlib';
 import type { Airport } from '../src/index';
 import { TZ_RENAMES } from '../src/tz_renames';
 import { isPlausibleElevation, MAX_PLAUSIBLE_ELEVATION_FT, MIN_PLAUSIBLE_ELEVATION_FT } from './elevation';
+import { isPlausibleRunwayLength, MAX_PLAUSIBLE_RUNWAY_FT, MIN_PLAUSIBLE_RUNWAY_FT } from './runway_length';
 
 console.log('🔍 Validating airport dataset...\n');
 
@@ -90,13 +91,26 @@ const badCountryCode: FieldIssue[] = [];
 const badScheduledService: FieldIssue[] = [];
 const badUtc: FieldIssue[] = [];
 const badElevation: FieldIssue[] = [];
+const badRunwayLength: FieldIssue[] = [];
 const badTimezone: FieldIssue[] = [];
 const badCity: FieldIssue[] = [];
 const badCodeType: FieldIssue[] = [];
 const badWebsite: FieldIssue[] = [];
 const badWikipedia: FieldIssue[] = [];
 const badIcaoFormat: FieldIssue[] = [];
+const badIcaoPrefix: FieldIssue[] = [];
 const badFaaCode: FieldIssue[] = [];
+
+/**
+ * Expected ICAO code prefixes per ISO country code. Add more countries as
+ * legacy cross-country ICAO mismatches are cleaned up (see #270).
+ */
+const COUNTRY_ICAO_PREFIXES: Record<string, string[]> = {
+    NL: ['EH'],
+};
+
+/** Allow-list of IATA/ICAO codes intentionally exempt from COUNTRY_ICAO_PREFIXES. */
+const ICAO_PREFIX_ALLOWLIST = new Set<string>();
 
 const validTimezoneCache = new Map<string, boolean>();
 function isValidTimeZone(tz: unknown): boolean {
@@ -146,6 +160,10 @@ airportsData.forEach(airport => {
         && (typeof airport.elevation_ft !== 'number' || !isPlausibleElevation(airport.elevation_ft))) {
         badElevation.push({ code: label, reason: `elevation_ft=${JSON.stringify(airport.elevation_ft)}` });
     }
+    if (airport.runway_length !== null && airport.runway_length !== undefined
+        && (typeof airport.runway_length !== 'number' || !isPlausibleRunwayLength(airport.runway_length, airport.type))) {
+        badRunwayLength.push({ code: label, reason: `runway_length=${JSON.stringify(airport.runway_length)}` });
+    }
 
     if (!isValidTimeZone(airport.time)) {
         badTimezone.push({ code: label, reason: `time=${JSON.stringify(airport.time)}` });
@@ -160,6 +178,11 @@ airportsData.forEach(airport => {
     }
     if (typeof airport.icao === 'string' && airport.icao !== '' && !/^[A-Z0-9]{4}$/.test(airport.icao)) {
         badIcaoFormat.push({ code: label, reason: `icao=${JSON.stringify(airport.icao)}` });
+    }
+    const expectedPrefixes = COUNTRY_ICAO_PREFIXES[airport.country_code];
+    if (expectedPrefixes && typeof airport.icao === 'string' && airport.icao && !ICAO_PREFIX_ALLOWLIST.has(airport.icao) && !ICAO_PREFIX_ALLOWLIST.has(airport.iata)
+        && !expectedPrefixes.some(prefix => airport.icao.startsWith(prefix))) {
+        badIcaoPrefix.push({ code: label, reason: `country_code="${airport.country_code}" expects ICAO prefix ${expectedPrefixes.join('/')} but got "${airport.icao}"` });
     }
     if (airport.faa_code !== undefined && airport.faa_code !== null && (typeof airport.faa_code !== 'string' || !/^[A-Z0-9]{3}$/.test(airport.faa_code))) {
         badFaaCode.push({ code: label, reason: `faa_code=${JSON.stringify(airport.faa_code)}` });
@@ -196,12 +219,14 @@ reportIssues('Country code format', badCountryCode);
 reportIssues('scheduled_service value (must be "TRUE" or "FALSE")', badScheduledService);
 reportIssues('utc field (must be numeric)', badUtc);
 reportIssues(`elevation_ft (must be ${MIN_PLAUSIBLE_ELEVATION_FT} to ${MAX_PLAUSIBLE_ELEVATION_FT} ft or null)`, badElevation);
+reportIssues(`runway_length (must be ${MIN_PLAUSIBLE_RUNWAY_FT} to ${MAX_PLAUSIBLE_RUNWAY_FT} ft or null; heliports can be shorter)`, badRunwayLength);
 reportIssues('IANA timezone (time field)', badTimezone);
 reportIssues('city / city_code fields', badCity);
 reportIssues('iata/icao field type (must be strings)', badCodeType);
 reportIssues('website URL (must be empty or http(s)://)', badWebsite);
 reportIssues('wikipedia URL (must be empty or http(s)://)', badWikipedia);
 reportIssues('ICAO format (must be empty or 4 alphanumeric characters)', badIcaoFormat);
+reportIssues('ICAO prefix matches country code', badIcaoPrefix);
 reportIssues('FAA code format (must be 3 alphanumeric characters)', badFaaCode);
 
 // Two records at exactly the same position are almost always one airport stored twice

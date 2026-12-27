@@ -7,4 +7,6 @@
  * bundle without the website, Wikipedia, and flight-tracker URL fields.
  */
 export * from './core';
-export { executeTool } from './execute';
+export { AirportNotFoundError, setFutureFlags, ValidationError, type AirportDataErrorCode, type FutureFlags, } from './errors';
+export type { GeoJSONFeature, GeoJSONFeatureCollection, GeoJSONLineString, GeoJSONMultiLineString, GeoJSONPoint, GeoJSONPosition, } from './geojson';
+export { executeTool, type ToolArgsMap, type ToolName, type ToolResultMap } from './execute';

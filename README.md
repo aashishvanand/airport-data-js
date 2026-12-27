@@ -13,8 +13,9 @@ npm install airport-data-js
 | Import | Contents | Size (minified) |
 |--------|----------|-----------------|
 | `airport-data-js` | Full dataset (~18,800 airports, all fields) | ~1.3 MB |
-| `airport-data-js/lite` | Same API, only airports with an IATA code (~10,200), without the `wikipedia`/`website`/tracker URL fields; coordinates rounded to 4 decimals (~11 m) | ~540 KB |
-| `airport-data-js/tools` | LLM tool definitions (JSON Schema) | ~12 KB |
+| `airport-data-js/lite` | Same API, only airports with an IATA code (~10,200), without the `wikipedia`/`website`/tracker URL fields; coordinates rounded to 4 decimals (~11 m) | ~620 KB |
+| `airport-data-js/runways` | [`getRunways(code)`](#runways): runways of ~13,700 airports. Works on its own, without the airport dataset | ~310 KB |
+| `airport-data-js/tools` | LLM tool definitions (JSON Schema) | ~17 KB |
 
 Both CommonJS and ES modules are supported:
 
@@ -33,8 +34,9 @@ const { search, getLocalTime } = require('airport-data-js');
 - 🔍 Search by IATA codes, ICAO codes, city, country, continent, and more
 - 🏙️ City-aware, ranked search: `search('New York')` returns JFK, EWR and LGA; metro codes like `NYC`/`LON`; accent-insensitive and typo-tolerant
 - 🕰️ DST-aware local time and UTC offsets for any airport, using built-in `Intl` (no dependencies)
-- 📦 ESM + CommonJS builds, plus a ~540 KB `lite` entry point
+- 📦 ESM + CommonJS builds, plus a ~620 KB `lite` entry point
 - 📍 Geographic proximity search with customizable radius
+- 🛬 Runway details (length, width, surface, lighting) from the optional `runways` entry point
 - 🔗 External links to Wikipedia, airport websites, and flight tracking services
 - 📏 Distance calculation between airports
 - 🏷️ Filter by airport type (large_airport, medium_airport, small_airport, heliport, seaplane_base)
@@ -107,6 +109,20 @@ console.log(nearby); // Airports near Singapore Changi
 
 Code arguments (IATA, ICAO, country, continent, city, and mixed code lookups) are trimmed and accepted in any case, so `'lhr'`, `' LHR '` and `'LHR'` are equivalent.
 
+### Dataset loading
+
+Both the full and lite entry points load airport rows on the first query by default. To move that work out of the first request, call `preload()` (alias `warmUp()`) at startup or during idle time.
+
+```javascript
+import { preload, isDataLoaded } from 'airport-data-js';
+
+console.log(isDataLoaded()); // false before the first query or preload
+await preload();
+console.log(isDataLoaded()); // true
+```
+
+`isDataLoaded()` reads the current bundle's state synchronously. The first `preload()` decompresses and builds the rows synchronously before its promise resolves. Repeated calls reuse those rows. Lookup indexes are still built on demand.
+
 ### Core Search Functions
 
 #### `getAirportByIata(iataCode)`
@@ -123,6 +139,22 @@ Finds airports by their 4-character ICAO code.
 ```javascript
 const airports = await getAirportByIcao('EGLL');
 // Returns array of airports with ICAO code 'EGLL'
+```
+
+#### `getAirportByFaaCode(faaCode)`
+Finds airports by their 3-character FAA location identifier.
+
+```javascript
+const [airport] = await getAirportByFaaCode('80F');
+console.log(airport.airport); // "Antlers Airport"
+```
+
+#### `getAirportByAnyCode(code)`
+Finds airports by IATA, ICAO, or FAA code. 4-character codes are looked up as ICAO; 3-character codes as IATA first, then FAA.
+
+```javascript
+const [heathrow] = await getAirportByAnyCode('EGLL');
+const [antlers] = await getAirportByAnyCode('80F');
 ```
 
 #### `searchByName(query)`
@@ -153,7 +185,7 @@ console.log(best.iata, best.matchType); // "LHR" "name"
 
 Options: `limit` (1-100, default 10), `scheduledOnly`, `types` (e.g. `['large_airport']`), `country_code`, `fuzzy` (default `true`).
 
-Queries are matched against Latin-script, ASCII-folded names, so accented and non-decomposing letters work (`Zürich`, `Tromsø`). Non-Latin queries (e.g. `東京`) are not transliterated and return no results.
+Queries are matched against ASCII-folded names, so accented and non-decomposing letters work (`Zürich`, `Tromsø`). Names in other scripts work too, for 160 major cities (`東京`, `Москва`, `دبي`) and the 346 airports with a local name in OurAirports (`羽田空港`, `Шереметьево`). They are matched without typo tolerance; an unknown name returns `[]`.
 
 #### `getAirportsByCity(city)`
 Airports whose city matches (case- and accent-insensitive), major airports first. Qualified municipalities match their base name ("Paris (Orly, Val-de-Marne)" matches "Paris").
@@ -198,6 +230,18 @@ await getLocalTime('LHR', '2026-07-01T12:00:00Z');
 // }
 ```
 
+#### `convertAirportTime(fromCode, toCode, date)`
+Shows one instant in the local time of two airports. Returns `null` if either airport is unknown.
+
+```javascript
+const t = await convertAirportTime('JFK', 'LHR', '2026-07-01T09:00:00-04:00');
+t.from.time;        // "09:00:00"
+t.to.time;          // "14:00:00"
+t.differenceHours;  // 5
+```
+
+`date` is an instant, not a wall-clock time at the first airport, so include `Z` or an offset in strings.
+
 #### `formatAirportTime(code, options)`
 Formats a moment in the airport's local time. Accepts `date`, `locale` (default `en-US`) and any `Intl.DateTimeFormat` option; defaults to `{ dateStyle: 'medium', timeStyle: 'short' }`.
 
@@ -226,6 +270,29 @@ Calculates the great-circle distance between two airports using IATA or ICAO cod
 ```javascript
 const distance = await calculateDistance('LHR', 'JFK');
 // Returns distance in kilometers (approximately 5540)
+```
+
+#### `distanceAndBearing(fromCode, toCode)`
+Great-circle distance with the true bearing on departure and arrival. Returns `null` if either airport is unknown.
+
+```javascript
+const leg = await distanceAndBearing('LHR', 'JFK');
+// { distanceKm: 5540.7, initialBearing: 288, finalBearing: 231.4 } (rounded here)
+```
+
+#### `getRouteGeoJSON(codes)`
+Builds a GeoJSON FeatureCollection for a route of 2-100 airports: one great-circle line per leg, then one point per airport. Legs that cross the antimeridian are cut there, so maps draw them correctly.
+
+```javascript
+const route = await getRouteGeoJSON(['LHR', 'SIN', 'SYD']);
+L.geoJSON(route).addTo(map); // Leaflet; also works with Mapbox, MapLibre, deck.gl, geojson.io
+```
+
+#### `airportsToGeoJSON(airports)`
+Converts the airports returned by any lookup to a GeoJSON FeatureCollection of points. This one is synchronous.
+
+```javascript
+const points = airportsToGeoJSON(await findNearbyAirports(51.5074, -0.1278, 100));
 ```
 
 ### Filtering Functions
@@ -402,7 +469,26 @@ const nearestHub = await findNearestAirport(1.35019, 103.994003, {
 });
 ```
 
+#### `findNearestAirports(lat, lon, options)`
+Finds several airports nearest to a point, closest first. `options` takes `radiusKm`, `limit`, and any `findAirports` filter. Returns 10 results by default, or every match when only `radiusKm` is given.
+
+```javascript
+const airports = await findNearestAirports(51.5074, -0.1278, {
+  radiusKm: 150,
+  limit: 5,
+  type: 'large_airport',
+});
+```
+
 ### Validation & Utilities
+
+#### `getDatasetInfo()`
+Returns metadata about the loaded dataset: generation time, sources, SHA-256 hash, schema and time zone data versions, variant (`full` or `lite`), and record counts. Useful for caching and bug reports.
+
+```javascript
+const info = await getDatasetInfo();
+console.log(info.variant, info.generatedAt, info.counts.total);
+```
 
 #### `validateIataCode(code)`
 Validates if an IATA code exists in the database.
@@ -443,17 +529,73 @@ const operational = await isAirportOperational('SIN'); // true
 const notOperational = await isAirportOperational('SOME_SMALL_AIRPORT'); // false
 ```
 
+### Runways
+
+`airport-data-js/runways` is a separate import, so its data is only loaded by apps that use it.
+
+#### `getRunways(code)`
+Returns the runways of an airport by IATA or ICAO code, open ones first and the longest first within each group. Returns `[]` when the airport has no runway data, and throws `AirportNotFoundError` for an unknown code.
+
+```javascript
+import { getRunways } from 'airport-data-js/runways';
+
+const runways = await getRunways('LHR');
+// [
+//   {
+//     ident: '09L/27R', le_ident: '09L', he_ident: '27R',
+//     length_ft: 12799, width_ft: 164,   // null when unknown
+//     surface: 'ASP',                    // as written in the source
+//     surface_type: 'asphalt',           // for filtering, see below
+//     lighted: true, closed: false
+//   },
+//   ...
+// ]
+```
+
+`surface_type` is one of `asphalt`, `concrete`, `paved` (a mix, or not specified further), `gravel`, `grass`, `dirt`, `water`, `ice`, `other` or `unknown`. Closed runways are included; filter on `closed` to leave them out. The first open runway matches the airport's `runway_length`, except for helipads and implausible lengths, which `runway_length` leaves out, and runways of unknown length (`length_ft: null`), where `runway_length` can hold an older value.
+
 ## Error Handling
 
-All functions return promises and may throw errors for invalid input or when no data is found.
+Query functions return promises. Errors have a stable `code`, so there is no need to compare messages:
+
+| Class | `error.code` | When |
+|-------|--------------|------|
+| `AirportNotFoundError` | `AIRPORT_NOT_FOUND` | Nothing matches the code you asked for. `error.codes` lists the codes. |
+| `ValidationError` | `INVALID_ARGUMENT` | An argument has the wrong type or format, or is out of range. |
 
 ```javascript
 try {
-  const airport = await getAirportByIata('XYZ');
+  const [airport] = await getAirportByIata('XYZ');
 } catch (error) {
-  console.error(error.message); // "No data found for IATA code: XYZ"
+  if (error.code === 'AIRPORT_NOT_FOUND') {
+    console.log(`No such airport: ${error.codes.join(', ')}`);
+  } else {
+    throw error;
+  }
 }
 ```
+
+Both extend `Error`. The CommonJS, ES module and lite builds each have their own copy of the classes, so check `error.code` rather than `instanceof` if your app loads more than one.
+
+### Preparing for v5
+
+Today some functions return `null` for an unknown airport while others throw. In v5 there is one rule: **asking for a specific airport that does not exist throws `AirportNotFoundError`, and a list with no matches is `[]`.**
+
+| Functions | v4 | v5 |
+|-----------|----|----|
+| `calculateDistance`, `distanceAndBearing`, `getUtcOffset`, `getLocalTime`, `convertAirportTime`, `formatAirportTime`, `getAirportLinks` | `null` for an unknown airport | throw `AirportNotFoundError` |
+| `getAirportByCountryCode`, `getAirportByContinent`, `getLargestAirportsByContinent` | throw when nothing matches | return `[]` |
+
+Nothing changes in v4 unless you opt in. The first time each of these functions gives a result that v5 changes, it logs a deprecation warning. Switch early, or hide the warnings:
+
+```javascript
+import { setFutureFlags } from 'airport-data-js';
+
+setFutureFlags({ v5_notFound: true });  // use the v5 behaviour now
+setFutureFlags({ v5_notFound: false }); // keep the v4 behaviour, without warnings
+```
+
+The setting applies to the entry point it is imported from (`airport-data-js` or `airport-data-js/lite`).
 
 ## Examples
 
@@ -561,7 +703,12 @@ See [CHANGELOG.md](CHANGELOG.md) for the full version history and release notes.
 
 ## Data Source
 
-This library uses a comprehensive dataset of worldwide airports with regular updates to ensure accuracy and completeness.
+This library builds and maintains its worldwide airport dataset from the following sources:
+
+- **[OurAirports](https://ourairports.com/data/)** — Primary source for ongoing refreshes of airport records, IATA/ICAO codes, coordinates, elevations, municipalities (`city`), country/continent data, runway lengths, and links. Refreshed via `scripts/refresh_ourairports.ts` from [`airports.csv`](https://davidmegginson.github.io/ourairports-data/airports.csv) and [`runways.csv`](https://davidmegginson.github.io/ourairports-data/runways.csv). Airport names in local scripts come from the same `airports.csv`, but only `npm run refresh:local-names` updates them (`src/local_names.data.json`); the weekly refresh does not. OurAirports data is released to the **Public Domain** (no attribution required, though credited here).
+- **Additional manual corrections and overrides** — Maintained directly in `data/airports.json` and the override tables in `scripts/refresh_ourairports.ts` and `scripts/elevation.ts` (see [CHANGELOG.md](CHANGELOG.md) for specific entries).
+
+The compiled dataset and library distributed in this repository are licensed under **CC BY 4.0** (see [License](#license) below).
 
 ## License
 
@@ -596,6 +743,8 @@ airport-data-js/
 │   ├── core.ts                   # Library source code (all functions and types)
 │   ├── index.ts                  # Full entry point: registers the full dataset
 │   ├── lite.ts                   # Lite entry point: registers the lite dataset
+│   ├── errors.ts                 # Error classes and the v5 opt-in
+│   ├── runways.ts                # Runways entry point
 │   ├── state.ts                  # Holds the dataset registered by the entry point
 │   ├── tools.ts                  # LLM tool-definition exports
 │   ├── airports.data.json        # Gzip+base64 columnar dataset (generated)
@@ -637,7 +786,10 @@ Scripts are plain TypeScript run directly via [`tsx`](https://github.com/private
 | `npm run build:dist` | Build only the browser bundles |
 | `npm run build:esm` | Build only the ESM bundles (`lib/*.mjs`) |
 | `npm run build:payload` | Write the shared dataset modules (`lib/payload.full.js`, `lib/payload.lite.js`) |
+| `npm run download:ourairports -- <dir>` | Download the OurAirports exports once, to pass to `refresh:data` (`--csv`, `--runways`) and `refresh:runways` |
 | `npm run refresh:data` | Diff against the latest OurAirports export (dry run; add `-- --write` to save, `-- --add FSH,BZJ` to force-add codes) |
+| `npm run refresh:local-names` | Update airport names in local scripts from the latest OurAirports export |
+| `npm run refresh:runways` | Rebuild the runway data from the latest OurAirports export (run it after `refresh:data` or adding airports) |
 | `npm run upgrade:https` | Probe `http://` links and upgrade hosts that support HTTPS (dry run; add `-- --write` to save) |
 | `npm run check:duplicates` | Validate the dataset: duplicate IATA/ICAO codes, coordinate ranges, continent/type enums, country code format, `scheduled_service`/`utc` types, plus a data-completeness report |
 | `npm run generate:json` | Regenerate `data/airports.json` from `data/airports.csv` |
@@ -655,7 +807,7 @@ Scripts are plain TypeScript run directly via [`tsx`](https://github.com/private
 
 ### Updating Airport Data
 
-A [weekly workflow](.github/workflows/data-refresh.yml) compares the dataset with OurAirports every Monday without changing it, and opens an issue (label `data-refresh`) when there is something to review: new scheduled-service airports (with links to their OurAirports pages), newly assigned IATA codes on existing records, continent changes, city updates, and IATA codes that differ between the two. Airports are never added automatically. After checking them, run the workflow from the Actions tab with `mode: apply` and the checked IATA codes in `add` (e.g. `FSH,BZJ`); it opens a PR with those airports plus the routine updates. IATA mismatches are never changed automatically.
+A [weekly workflow](.github/workflows/data-refresh.yml) compares the dataset with OurAirports every Monday without changing it, and opens an issue (label `data-refresh`) when there is something to review: new scheduled-service airports (with links to their OurAirports pages), newly assigned IATA codes on existing records, continent changes, city updates, and IATA codes that differ between the two. Airports are never added automatically. After checking them, run the workflow from the Actions tab with `mode: apply` and the checked IATA codes in `add` (e.g. `FSH,BZJ`); it opens a PR with those airports plus the routine updates. IATA mismatches are never changed automatically. Elevation and runway length changes are counted in the report and applied with the rest, but do not open an issue on their own. `apply` also updates the `getRunways()` data, and opens a PR when only that has changed.
 
 Locally, `npm run refresh:data -- --no-auto-add` lists new airports as candidates instead of adding them, and `--add FSH,BZJ --write` adds only the listed ones.
 
@@ -664,9 +816,10 @@ To add or update airport entries by hand:
 1. Edit `data/airports.json` directly (or run `npm run refresh:data -- --write`)
 2. Optionally run `npm run upgrade:https -- --write` to upgrade links on hosts that serve HTTPS
 3. Run `npm run generate:compressed` to regenerate `src/airports.data.json`
-4. Run `npm run check:duplicates` to validate the dataset (it reads the compressed file)
-5. Run `npm test` to verify the changes
-6. Submit a pull request with both the JSON and generated data changes
+4. After running the refresh, adding airports or changing codes, run `npm run refresh:runways` so `airport-data-js/runways` has the same airports and runway lengths
+5. Run `npm run check:duplicates` to validate the dataset (it reads the compressed file)
+6. Run `npm test` to verify the changes
+7. Submit a pull request with both the JSON and generated data changes
 
 ## Publishing a New Version
 
@@ -681,7 +834,7 @@ Releases are automated via the [release workflow](.github/workflows/release.yml)
 4. **Commit your changes** to `main`
 5. **Push or merge to the `release` branch** -- this triggers the CI pipeline which will:
    - Run tests across Node.js 22.x and 24.x
-   - Run a security audit (`npm audit --audit-level=critical`)
+   - Run a security audit (`npm audit --audit-level=high`)
    - Check for duplicate airport codes
    - Build the package
    - Compare the version in `package.json` against the published npm version

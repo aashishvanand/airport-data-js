@@ -1,3 +1,4 @@
+import { type GeoJSONFeature, type GeoJSONFeatureCollection, type GeoJSONLineString, type GeoJSONMultiLineString, type GeoJSONPoint } from './geojson';
 /**
  * Represents a single airport record from the database.
  *
@@ -187,6 +188,22 @@ export interface DistanceMatrix {
     /** Symmetric distance matrix: distances[codeA][codeB] = km (rounded) */
     distances: Record<string, Record<string, number>>;
 }
+/** Great-circle distance and direction between two airports, from {@link distanceAndBearing}. */
+export interface DistanceAndBearing {
+    /** Great-circle distance in kilometers, as in {@link calculateDistance}. */
+    distanceKm: number;
+    /** True bearing on departure, in degrees clockwise from north (0 up to 360). */
+    initialBearing: number;
+    /** True bearing on arrival, in degrees clockwise from north (0 up to 360). */
+    finalBearing: number;
+}
+/** An airport as a GeoJSON point. Its properties are the airport's fields without the coordinates. */
+export type AirportFeature<T extends Airport = Airport> = GeoJSONFeature<GeoJSONPoint, Omit<T, 'latitude' | 'longitude'>>;
+/** One leg of a route as a GeoJSON line. `from` and `to` are the codes as given, trimmed and uppercased. */
+export type RouteLegFeature = GeoJSONFeature<GeoJSONLineString | GeoJSONMultiLineString, {
+    from: string;
+    to: string;
+} & DistanceAndBearing>;
 /** Sort criteria for ranking airports */
 export type SortBy = 'runway' | 'elevation';
 /** Which field a {@link search} result matched on. */
@@ -248,6 +265,15 @@ export interface AirportLocalTime {
     /** Whether daylight saving time is in effect at that instant */
     isDst: boolean;
 }
+/** One instant shown at two airports, returned by {@link convertAirportTime}. */
+export interface AirportTimeConversion {
+    /** Local time at the first airport. */
+    from: AirportLocalTime;
+    /** Local time at the second airport. */
+    to: AirportLocalTime;
+    /** Hours the second airport is ahead of the first at that instant (negative when behind). */
+    differenceHours: number;
+}
 /** Options for {@link formatAirportTime}: any Intl.DateTimeFormat option plus `date` and `locale`. */
 export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
     /** The instant to format (default: now). */
@@ -257,6 +283,15 @@ export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
     dateStyle?: 'full' | 'long' | 'medium' | 'short';
     timeStyle?: 'full' | 'long' | 'medium' | 'short';
 }
+/**
+ * Loads the airport rows at startup or during idle time. The first call
+ * decompresses the data synchronously. Lookup indexes remain lazy.
+ * Repeated calls reuse the same rows.
+ */
+export declare function preload(): Promise<void>;
+export { preload as warmUp };
+/** Returns whether this entry point has loaded its rows, without loading them. */
+export declare function isDataLoaded(): boolean;
 /**
  * Finds airports by their 3-letter IATA code.
  *
@@ -287,12 +322,47 @@ export declare function getAirportByIata(iataCode?: string): Promise<Airport[]>;
  */
 export declare function getAirportByIcao(icaoCode?: string): Promise<Airport[]>;
 /**
+ * Finds airports by their 3-character FAA location identifier.
+ *
+ * @param faaCode - The FAA location identifier (e.g., '80F').
+ * @returns Array of matching airport objects.
+ * @throws If the FAA code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [airport] = await getAirportByFaaCode('80F');
+ * console.log(airport.airport); // "Antlers Airport"
+ * ```
+ */
+export declare function getAirportByFaaCode(faaCode?: string): Promise<Airport[]>;
+/**
+ * Finds airports by IATA, ICAO, or FAA location code.
+ *
+ * Lookup precedence:
+ * 1. 4-character alphanumeric codes are matched against ICAO codes.
+ * 2. 3-character codes are matched against IATA codes first (letters only),
+ *    then against FAA location identifiers.
+ *
+ * @param airportCode - A 3-character IATA/FAA code or 4-character ICAO code.
+ * @returns Array of matching airport objects.
+ * @throws If the code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [lhr] = await getAirportByAnyCode('LHR');  // IATA
+ * const [egll] = await getAirportByAnyCode('EGLL'); // ICAO
+ * const [antlers] = await getAirportByAnyCode('80F'); // FAA
+ * ```
+ */
+export declare function getAirportByAnyCode(airportCode?: string): Promise<Airport[]>;
+/**
  * Finds airports by their 2-letter ISO country code.
  * Uses a pre-built index for O(1) lookup.
  *
  * @param countryCode - The ISO 3166-1 alpha-2 country code (e.g., 'US').
  * @returns Array of matching airport objects.
  * @throws If the country code format is invalid or no data is found.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -311,6 +381,7 @@ export declare function getAirportByCountryCode(countryCode?: string): Promise<A
  * @param continentCode - The continent code (e.g., 'AS' for Asia).
  * @returns Array of matching airport objects.
  * @throws If the continent code format is invalid or no data is found.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -376,6 +447,7 @@ export declare function getAirportsByType(type?: string, limit?: number): Promis
  * @param code1 - The IATA or ICAO code of the first airport.
  * @param code2 - The IATA or ICAO code of the second airport.
  * @returns The distance in kilometers, or null if an airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -384,6 +456,55 @@ export declare function getAirportsByType(type?: string, limit?: number): Promis
  * ```
  */
 export declare function calculateDistance(code1: string, code2: string): Promise<number | null>;
+/**
+ * Calculates the great-circle distance between two airports and the bearings along it.
+ * On a great circle the bearing changes on the way, so departure and arrival differ.
+ *
+ * @param fromCode - The IATA or ICAO code of the departure airport.
+ * @param toCode - The IATA or ICAO code of the arrival airport.
+ * @returns Distance and bearings (all 0 for the same airport), or null if an airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
+ *
+ * @example
+ * ```typescript
+ * const leg = await distanceAndBearing('LHR', 'JFK');
+ * console.log(Math.round(leg!.distanceKm));     // 5541
+ * console.log(Math.round(leg!.initialBearing)); // 288
+ * console.log(Math.round(leg!.finalBearing));   // 231
+ * ```
+ */
+export declare function distanceAndBearing(fromCode: string, toCode: string): Promise<DistanceAndBearing | null>;
+/**
+ * Converts airports, such as the results of any lookup, to a GeoJSON FeatureCollection of
+ * points. Extra fields on the results (`distance`, `score`) are kept as properties.
+ *
+ * @param airports - Airport objects. Nulls, as returned by {@link getMultipleAirports}, are skipped.
+ * @returns A FeatureCollection with one Point per airport.
+ * @throws If `airports` is not an array.
+ *
+ * @example
+ * ```typescript
+ * const geojson = airportsToGeoJSON(await getAirportsByCity('London'));
+ * L.geoJSON(geojson).addTo(map);
+ * ```
+ */
+export declare function airportsToGeoJSON<T extends Airport>(airports: ReadonlyArray<T | null>): GeoJSONFeatureCollection<AirportFeature<T>>;
+/**
+ * Builds a GeoJSON FeatureCollection for a route: one great-circle line per leg, then one
+ * point per airport. A leg that crosses the antimeridian is a MultiLineString cut at ±180°.
+ *
+ * @param codes - IATA or ICAO codes in travel order (2-100).
+ * @returns A FeatureCollection of leg lines followed by airport points.
+ * @throws If there are fewer than 2 or more than 100 codes, or any airport is not found.
+ *
+ * @example
+ * ```typescript
+ * const route = await getRouteGeoJSON(['LHR', 'SIN', 'SYD']);
+ * console.log(route.features.length);        // 5 (2 legs, 3 airports)
+ * console.log(route.features[0].properties); // { from: "LHR", to: "SIN", distanceKm: ..., ... }
+ * ```
+ */
+export declare function getRouteGeoJSON(codes?: string[]): Promise<GeoJSONFeatureCollection<RouteLegFeature | AirportFeature>>;
 /**
  * Provides autocomplete suggestions based on a partial query.
  * Matches IATA/ICAO codes, city names, city codes, and airport names, ranked like {@link search}
@@ -406,6 +527,8 @@ export declare function getAutocompleteSuggestions(query?: string): Promise<Airp
  * city prefix > name prefix > name word prefix > substring > typo-tolerant match.
  * Within each tier, large airports with scheduled service rank first.
  * Matching is case- and accent-insensitive ("zurich" finds "Zürich").
+ * Names in other scripts work for major cities ("東京", "Москва") and for several hundred
+ * airports ("羽田空港"), without typo tolerance.
  *
  * @param query - Search text (2-100 characters): a code, a city, or part of a name.
  * @param options - Optional limit and filters.
@@ -427,7 +550,8 @@ export declare function search(query?: string, options?: SearchOptions): Promise
 /**
  * Finds airports serving a city. Case- and accent-insensitive exact match on the city name,
  * ordered with major scheduled-service airports first. Common former and alternative names
- * are recognized ("Bombay", "Bangalore", "Peking", "Athens", "Roma").
+ * are recognized ("Bombay", "Bangalore", "Peking", "Athens", "Roma"), as are the names of
+ * major cities in other scripts ("東京", "Москва", "دبي").
  *
  * Note that some airports list the municipality they sit in rather than the metro area they
  * serve (e.g., EWR is "Newark"). Use {@link getAirportsByCityCode} for metro-area lookups.
@@ -466,6 +590,7 @@ export declare function getAirportsByCityCode(cityCode?: string): Promise<Airpor
  * @param code - IATA or ICAO code.
  * @param date - The instant to evaluate (default: now).
  * @returns Offset in hours (e.g., -5, 5.5), or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -482,6 +607,7 @@ export declare function getUtcOffset(code: string, date?: DateInput): Promise<nu
  * @param code - IATA or ICAO code.
  * @param date - The instant to convert (default: now).
  * @returns Local time details, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -493,6 +619,29 @@ export declare function getUtcOffset(code: string, date?: DateInput): Promise<nu
  */
 export declare function getLocalTime(code: string, date?: DateInput): Promise<AirportLocalTime | null>;
 /**
+ * Shows one instant in the local time of two airports, with the difference between them.
+ *
+ * `date` is an instant, as in {@link getLocalTime}, not a wall-clock time at the first
+ * airport. In strings, include `Z` or an offset: `"2026-07-01T09:00:00-04:00"` is 9:00 at
+ * JFK in summer. Without one, JavaScript reads the string in the machine's own time zone.
+ *
+ * @param fromCode - IATA or ICAO code of the first airport.
+ * @param toCode - IATA or ICAO code of the second airport.
+ * @param date - The instant to convert (default: now).
+ * @returns Local time at both airports, or null if either is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
+ * @throws If the date is invalid.
+ *
+ * @example
+ * ```typescript
+ * const t = await convertAirportTime('JFK', 'LHR', '2026-07-01T09:00:00-04:00');
+ * console.log(t?.from.time);        // "09:00:00"
+ * console.log(t?.to.time);          // "14:00:00"
+ * console.log(t?.differenceHours);  // 5
+ * ```
+ */
+export declare function convertAirportTime(fromCode: string, toCode: string, date?: DateInput): Promise<AirportTimeConversion | null>;
+/**
  * Formats an instant in an airport's local time using `Intl.DateTimeFormat`.
  *
  * @param code - IATA or ICAO code.
@@ -500,6 +649,7 @@ export declare function getLocalTime(code: string, date?: DateInput): Promise<Ai
  *   Intl.DateTimeFormat options. Defaults to `{ dateStyle: 'medium', timeStyle: 'short' }`
  *   when no date/time fields are given.
  * @returns The formatted string, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -551,6 +701,7 @@ export declare function getAirportsByTimezone(timezone?: string): Promise<Airpor
  *
  * @param code - The IATA or ICAO code of the airport.
  * @returns An object of links, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -600,6 +751,7 @@ export declare function getAirportStatsByContinent(continentCode?: string): Prom
  * @param sortBy - Sort criteria: 'runway' or 'elevation' (default: 'runway').
  * @returns Array of airports sorted by the specified criteria (descending).
  * @throws If the continent code format is invalid.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -658,6 +810,36 @@ export declare function calculateDistanceMatrix(codes?: string[]): Promise<Dista
  */
 export declare function findNearestAirport(lat: number, lon: number, filters?: AirportFilters): Promise<AirportWithDistance | null>;
 /**
+ * Options for {@link findNearestAirports}, combining optional radius, limit, and airport filters.
+ */
+export interface FindNearestAirportsOptions extends AirportFilters {
+    /** Optional maximum distance from `(lat, lon)` in kilometers. */
+    radiusKm?: number;
+    /** Maximum number of results to return, nearest first. Defaults to `10` when `radiusKm` is omitted, or all matches within `radiusKm` when specified. */
+    limit?: number;
+}
+/**
+ * Finds the nearest airports to a geographic point, combining optional search radius,
+ * result limit, and airport filters (AND logic).
+ *
+ * @param lat - Latitude in decimal degrees (-90 to 90).
+ * @param lon - Longitude in decimal degrees (-180 to 180).
+ * @param options - Optional `radiusKm`, `limit`, and any {@link AirportFilters} criteria.
+ * @returns Matching airports sorted nearest-first, each with `distance` in kilometers.
+ * @throws If coordinates, options, radius, limit, or filter keys are invalid.
+ *
+ * @example
+ * ```typescript
+ * // 5 closest large airports within 150 km of central London
+ * const airports = await findNearestAirports(51.5074, -0.1278, {
+ *     radiusKm: 150,
+ *     limit: 5,
+ *     type: 'large_airport',
+ * });
+ * ```
+ */
+export declare function findNearestAirports(lat: number, lon: number, options?: FindNearestAirportsOptions): Promise<AirportWithDistance[]>;
+/**
  * Validates whether an IATA code exists in the airport database.
  *
  * @param code - The 3-letter IATA code to validate.
@@ -710,3 +892,37 @@ export declare function getAirportCount(filters?: AirportFilters): Promise<numbe
  * ```
  */
 export declare function isAirportOperational(code: string): Promise<boolean>;
+/** Record counts included in {@link DatasetInfo}. */
+export interface DatasetCounts {
+    total: number;
+    withIata: number;
+    withIcao: number;
+    withFaaCode: number;
+    withCity: number;
+    withCityCode: number;
+    withElevation: number;
+    withRunwayLength: number;
+    withScheduledService: number;
+}
+/** Metadata describing the currently loaded airport dataset. */
+export interface DatasetInfo {
+    generatedAt: string;
+    sources: string[];
+    sha256: string;
+    schemaVersion: number;
+    tzDataVersion: string;
+    variant: 'full' | 'lite';
+    counts: DatasetCounts;
+}
+/**
+ * Returns metadata about the loaded dataset (generation timestamp, sources,
+ * SHA-256 content hash, schema/timezone versions, variant, and record counts)
+ * for debugging, caching, and reproducible bug reports.
+ *
+ * @example
+ * ```typescript
+ * const info = await getDatasetInfo();
+ * console.log(info.variant, info.counts.total, info.sha256);
+ * ```
+ */
+export declare function getDatasetInfo(): Promise<DatasetInfo>;

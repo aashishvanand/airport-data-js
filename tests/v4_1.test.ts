@@ -11,6 +11,7 @@ describe('Data fixes', () => {
         expect((await at('CQW')).elevation_ft).toBe(5730); // OurAirports has metres: 1747
         expect((await at('HTT')).elevation_ft).toBe(9662); // OurAirports has metres: 2945
         expect((await at('PZI')).elevation_ft).toBe(6483);
+        expect((await at('CML')).elevation_ft).toBe(780); // OurAirports has metres: 241
         expect((await at('EYW')).elevation_ft).toBe(3);
         expect((await at('CXR')).city).toBe('Nha Trang');
         expect((await at('ENU')).city).toBe('Enugu');
@@ -213,11 +214,11 @@ describe('search', () => {
         const jfk: AirportSearchResult[] = await lib.search('John F Kenedy');
         expect(jfk[0].iata).toBe('JFK');
         expect(jfk[0].matchType).toBe('fuzzy');
-        expect(jfk[0].score).toBe(929.57);
+        expect(jfk[0].score).toBe(929.51);
         expect((await lib.search('Charles de Gaule'))[0].iata).toBe('CDG');
         expect((await lib.search('heathrow airprt'))[0].iata).toBe('LHR');
         // Two typos in a 19-letter query: each word within its budget, total within 2.
-        expect((await lib.search('Kenedy Internatonal'))[0].score).toBe(729.57);
+        expect((await lib.search('Kenedy Internatonal'))[0].score).toBe(729.51);
         // Every word must match: an unrelated word rules the airport out.
         expect((await lib.search('Kenedy zzzzzz')).map((a: Airport) => a.iata)).not.toContain('JFK');
         expect(await lib.search('John F Kenedy', { fuzzy: false })).toEqual([]);
@@ -337,6 +338,44 @@ describe('Time zone helpers', () => {
     });
 });
 
+describe('convertAirportTime (#262)', () => {
+    test('shows one instant at both airports', async () => {
+        const t = await lib.convertAirportTime('JFK', 'LHR', '2026-07-01T09:00:00-04:00');
+        expect(t.from).toEqual(await lib.getLocalTime('JFK', '2026-07-01T13:00:00Z'));
+        expect(t.to).toEqual(await lib.getLocalTime('LHR', '2026-07-01T13:00:00Z'));
+        expect([t.from.time, t.to.time, t.differenceHours]).toEqual(['09:00:00', '14:00:00', 5]);
+    });
+
+    test('the difference follows daylight saving time on each side', async () => {
+        // The US changes on 8 March 2026, the UK on 29 March.
+        const diff = async (date: string) => (await lib.convertAirportTime('JFK', 'LHR', date)).differenceHours;
+        expect([await diff('2026-03-01T12:00:00Z'), await diff('2026-03-15T12:00:00Z'), await diff('2026-04-01T12:00:00Z')]).toEqual([5, 4, 5]);
+    });
+
+    test('handles half-hour zones, negative differences and the date line', async () => {
+        expect((await lib.convertAirportTime('DEL', 'LHR', '2026-01-10T12:00:00Z')).differenceHours).toBe(-5.5);
+        const t = await lib.convertAirportTime('AKL', 'HNL', '2026-01-10T12:00:00Z');
+        expect([t.from.date, t.to.date, t.differenceHours]).toEqual(['2026-01-11', '2026-01-10', -23]);
+    });
+
+    test('accepts ICAO codes and defaults to one shared "now"', async () => {
+        const t = await lib.convertAirportTime('kjfk', 'JFK');
+        expect(t.from).toEqual(t.to);
+        expect(t.differenceHours).toBe(0);
+    });
+
+    test('unknown airports give null, invalid dates throw', async () => {
+        expect(await lib.convertAirportTime('JFK', 'ZZZ', '2026-01-10T12:00:00Z')).toBeNull();
+        expect(await lib.convertAirportTime('ZZZ', 'JFK', '2026-01-10T12:00:00Z')).toBeNull();
+        await expect(lib.convertAirportTime('JFK', 'LHR', 'soon')).rejects.toThrow(/Invalid date/);
+    });
+
+    test('is available through executeTool', async () => {
+        const args = { fromCode: 'JFK', toCode: 'LHR', date: '2026-07-01T13:00:00Z' };
+        expect(await lib.executeTool('convertAirportTime', args)).toEqual(await lib.convertAirportTime('JFK', 'LHR', args.date));
+    });
+});
+
 describe('lite entry point', () => {
     test('exposes the same API', () => {
         const fullKeys = Object.keys(lib).sort();
@@ -373,6 +412,50 @@ describe('ESM entry points', () => {
         expect((await esm.getAirportByIata('LHR'))[0].city).toBe('London');
         expect((await esmLite.search('LHR'))[0].iata).toBe('LHR');
         expect(Array.isArray(esmTools.airportTools)).toBe(true);
+    });
+});
+
+describe('Shared rows across builds (#250)', () => {
+    // A child process, so the module caches and globals start empty.
+    const run = (body: string): string => {
+        const { execFileSync } = require('node:child_process');
+        return execFileSync(process.execPath, ['--input-type=module', '-e', `
+            import { createRequire } from 'node:module';
+            const require = createRequire(process.cwd() + '/');
+            let parses = 0;
+            const parse = JSON.parse;
+            JSON.parse = (text, ...rest) => { if (text.length > 1e6) parses++; return parse(text, ...rest); };
+            const cjs = require('./lib/index.js');
+            const esm = await import(process.cwd() + '/lib/index.mjs');
+            ${body}
+        `], { encoding: 'utf8' }).trim();
+    };
+
+    test('CJS and ESM decompress the data once', () => {
+        expect(run(`
+            await cjs.getAirportByIata('LHR');
+            const before = esm.isDataLoaded();
+            const [lhr] = await esm.getAirportByIata('LHR');
+            console.log(parses, before, esm.isDataLoaded(), lhr.city);
+        `)).toBe('1 false true London');
+    });
+
+    test('results are copies, so one build cannot change what the other returns', () => {
+        expect(run(`
+            const [lhr] = await cjs.getAirportByIata('LHR');
+            lhr.city = 'Changed';
+            console.log((await esm.getAirportByIata('LHR'))[0].city);
+        `)).toBe('London');
+    });
+
+    test('full and lite datasets stay separate', () => {
+        expect(run(`
+            const lite = require('./lib/lite.js');
+            const [full, small] = [await cjs.getAirportCount(), await lite.getAirportCount()];
+            const [a] = await cjs.getAirportByIata('LHR');
+            const [b] = await lite.getAirportByIata('LHR');
+            console.log(parses, full > small, Boolean(a.wikipedia), b.wikipedia);
+        `)).toBe('2 true true undefined');
     });
 });
 
@@ -541,6 +624,145 @@ describe('Input validation and edge cases', () => {
         expect((await lib.getLocalTime('CMN', '2026-12-01T12:00:00Z')).isDst).toBe(false);
     });
 
+    test('isDst handles years where standard offset changes partway through (#240)', async () => {
+        const dst = async (code: string, at: string) => (await lib.getLocalTime(code, at)).isDst;
+        // Almaty: UTC+6 standard until 2024-03-01, then permanent UTC+5.
+        expect(await dst('ALA', '2024-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('ALA', '2024-02-29T18:59:59Z')).toBe(false);
+        expect(await dst('ALA', '2024-02-29T19:00:00Z')).toBe(false);
+        expect(await dst('ALA', '2024-07-01T12:00:00Z')).toBe(false);
+        // Juba: UTC+3 standard until 2021-02-01, then permanent UTC+2.
+        expect(await dst('JUB', '2021-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('JUB', '2021-02-15T12:00:00Z')).toBe(false);
+        expect(await dst('JUB', '2021-07-01T12:00:00Z')).toBe(false);
+        // São Tomé: UTC+0 in 2017, UTC+1 for all of 2018 (starting 01:00Z Jan 1), UTC+0 from 2019.
+        expect(await dst('TMS', '2018-01-01T00:30:00Z')).toBe(false);
+        expect(await dst('TMS', '2018-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('TMS', '2018-07-01T12:00:00Z')).toBe(false);
+        expect(await dst('TMS', '2019-01-15T12:00:00Z')).toBe(false);
+        // Grand Turk: AST (-4, standard) until 2018-03-11T07:00Z, EDT (-4, DST) in summer, EST (-5, standard) from Nov 4.
+        expect(await dst('GDT', '2018-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('GDT', '2018-03-11T06:59:59Z')).toBe(false);
+        expect(await dst('GDT', '2018-03-11T07:00:00Z')).toBe(true);
+        expect(await dst('GDT', '2018-07-01T12:00:00Z')).toBe(true);
+        expect(await dst('GDT', '2018-11-04T05:59:59Z')).toBe(true);
+        expect(await dst('GDT', '2018-11-04T06:00:00Z')).toBe(false);
+        expect(await dst('GDT', '2018-11-15T12:00:00Z')).toBe(false);
+        // Punta Arenas: permanent UTC-3 since December 2016, which Intl still calls "Chile Summer Time".
+        expect(await dst('DPB', '2020-01-15T12:00:00Z')).toBe(false);
+        expect(await dst('DPB', '2020-07-15T12:00:00Z')).toBe(false);
+        // Famagusta: UTC+3 from September 2016 to October 2017 was standard time.
+        expect(await dst('ECN', '2016-12-03T12:00:00Z')).toBe(false);
+    });
+
+    test('Dutch rail/bus stations no longer carry foreign ICAO codes or elevations (#270)', async () => {
+        const codes = ['QAR', 'QNQ', 'QPT', 'QYC', 'QYE', 'QYH', 'QYI', 'QYL', 'QYM', 'QYP', 'QYT', 'QYV', 'QYZ'];
+        for (const code of codes) {
+            const [record] = await lib.getAirportByIata(code);
+            expect(record.country_code).toBe('NL');
+            expect(record.icao).toBe('');
+            expect(record.elevation_ft).toBeNull();
+            expect(record.radarbox_url).toBe('');
+            expect(record.flightaware_url).toBe('');
+        }
+        await expect(lib.getAirportByIcao('LSZL')).rejects.toThrow('No data found for ICAO code: LSZL');
+        const nlStats = await lib.getAirportStatsByCountry('NL');
+        expect(nlStats.averageElevation).toBeLessThan(200);
+    });
+
+    test('getAirportByFaaCode and getAirportByAnyCode resolve IATA, ICAO, and FAA codes (#258)', async () => {
+        const [ate] = await lib.getAirportByFaaCode(' 80f ');
+        expect(ate.iata).toBe('ATE');
+        expect(ate.faa_code).toBe('80F');
+        await expect(lib.getAirportByFaaCode('BAD1')).rejects.toThrow('Invalid FAA code format');
+        await expect(lib.getAirportByFaaCode('ZZ9')).rejects.toThrow('No data found for FAA code: ZZ9');
+
+        expect((await lib.getAirportByAnyCode('lhr'))[0].icao).toBe('EGLL');
+        expect((await lib.getAirportByAnyCode(' egll '))[0].iata).toBe('LHR');
+        expect((await lib.getAirportByAnyCode('80F'))[0].iata).toBe('ATE');
+        await expect(lib.getAirportByAnyCode('AB')).rejects.toThrow('Invalid airport code format');
+        await expect(lib.getAirportByAnyCode('QQ99')).rejects.toThrow('No data found for airport code: QQ99');
+
+        const viaToolFaa = await lib.executeTool('getAirportByFaaCode', { faaCode: '80f' });
+        expect(viaToolFaa[0].iata).toBe('ATE');
+        const viaToolAny = await lib.executeTool('getAirportByAnyCode', { code: '80f' });
+        expect(viaToolAny[0].iata).toBe('ATE');
+    });
+
+    test('getDatasetInfo exposes metadata, hash, versions, and counts (#257)', async () => {
+        const info = await lib.getDatasetInfo();
+        const total = await lib.getAirportCount();
+        expect(info.variant).toBe('full');
+        expect(info.schemaVersion).toBe(1);
+        expect(info.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(Number.isNaN(Date.parse(info.generatedAt))).toBe(false);
+        expect(info.sources.length).toBeGreaterThanOrEqual(2);
+        expect(info.tzDataVersion).toBeTruthy();
+        expect(info.counts.total).toBe(total);
+        expect(info.counts.withIata).toBeGreaterThan(0);
+        expect(info.counts.withIcao).toBeGreaterThan(0);
+        expect(info.counts.withFaaCode).toBeGreaterThan(0);
+        // Returned sources array is a fresh copy.
+        info.sources.push('mutated');
+        expect((await lib.getDatasetInfo()).sources).not.toContain('mutated');
+
+        const lite = require('../lib/lite.js');
+        const liteInfo = await lite.getDatasetInfo();
+        expect(liteInfo.variant).toBe('lite');
+        expect(liteInfo.counts.total).toBeLessThan(info.counts.total);
+        expect(liteInfo.counts.withIata).toBe(liteInfo.counts.total);
+    });
+
+    test('findNearestAirports combines radiusKm, limit, and filters (#260)', async () => {
+        const defaultResults = await lib.findNearestAirports(51.47, -0.45);
+        expect(defaultResults).toHaveLength(10);
+        expect(defaultResults[0].iata).toBe('LHR');
+        for (let i = 1; i < defaultResults.length; i++) {
+            expect(defaultResults[i].distance).toBeGreaterThanOrEqual(defaultResults[i - 1].distance);
+        }
+
+        const filtered = await lib.findNearestAirports(51.5074, -0.1278, {
+            radiusKm: 150,
+            limit: 3,
+            type: 'large_airport',
+            has_scheduled_service: true,
+        });
+        expect(filtered.length).toBeGreaterThan(0);
+        expect(filtered.length).toBeLessThanOrEqual(3);
+        expect(filtered.every((a: { type: string; distance: number }) => a.type === 'large_airport' && a.distance <= 150)).toBe(true);
+
+        const withinRadius = await lib.findNearestAirports(51.47, -0.45, { radiusKm: 5 });
+        expect(withinRadius.length).toBeGreaterThan(0);
+        expect(withinRadius.every((a: { distance: number }) => a.distance <= 5)).toBe(true);
+
+        // Input validation
+        // Opposite side of the globe, where rounding used to give a NaN distance.
+        expect(await lib.findNearestAirports(-5.5, 125.91666699999999, { iata: 'ABN', radiusKm: 100 })).toEqual([]);
+        const [antipode] = await lib.findNearestAirports(-5.5, 125.91666699999999, { iata: 'ABN' });
+        expect(antipode.distance).toBeCloseTo(20015, 0);
+
+        await expect(lib.findNearestAirports(91, 0)).rejects.toThrow('Invalid latitude');
+        await expect(lib.findNearestAirports(0, 181)).rejects.toThrow('Invalid longitude');
+        await expect(lib.findNearestAirports(0, 0, null)).rejects.toThrow('Invalid options');
+        await expect(lib.findNearestAirports(0, 0, [])).rejects.toThrow('Invalid options');
+        await expect(lib.findNearestAirports(0, 0, { radiusKm: 0 })).rejects.toThrow('Invalid radiusKm');
+        await expect(lib.findNearestAirports(0, 0, { limit: 1.5 })).rejects.toThrow('Invalid limit');
+    });
+
+    test('isDst ignores a summer zone name when the offset is constant all year', async () => {
+        // Newer ICU versions call Punta Arenas "Chile Summer Time" all year; force that name on every Node version.
+        const original = Intl.DateTimeFormat.prototype.formatToParts;
+        const spy = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockImplementation(function (this: Intl.DateTimeFormat, date) {
+            return original.call(this, date).map(part => (part.type === 'timeZoneName' ? { ...part, value: 'Chile Summer Time' } : part));
+        });
+        try {
+            expect((await lib.getLocalTime('DPB', '2020-07-15T12:00:00Z')).isDst).toBe(false);
+            expect(spy.mock.results.some(r => r.value.some((part: { value: string }) => part.value === 'Chile Summer Time'))).toBe(true);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
     test('code lookups accept lowercase and padded input', async () => {
         expect((await lib.getAirportByIata('lhr'))[0].icao).toBe('EGLL');
         expect((await lib.getAirportByIata(' LHR '))[0].iata).toBe('LHR');
@@ -691,11 +913,19 @@ describe('Reassigned airport codes', () => {
         expect(nouzha.flightradar24_url).toBe('');
     });
 
+    test('Zaozhuang Yiyun (opened December 2026) is included (#272)', async () => {
+        const [zzh]: Airport[] = await lib.getAirportByIata('ZZH');
+        expect(zzh).toMatchObject({ icao: 'ZSZF', country_code: 'CN', time: 'Asia/Shanghai', city: 'Zaozhuang', runway_length: 8530 });
+        expect(await lib.isAirportOperational('ZSZF')).toBe(true);
+    });
+
     test('Manas keeps its new BSZ/FRU-context codes', async () => {
         const [bsz]: Airport[] = await lib.getAirportByIata('BSZ');
         expect(bsz.icao).toBe('UCFM');
         expect(bsz.airport).toBe('Manas International Airport');
         expect(bsz.flightradar24_url).toContain('/BSZ');
+        expect(bsz.city_code).toBe('BSZ');
+        expect((await lib.getAirportsByCityCode('BSZ')).map((a: Airport) => a.iata)).toEqual(['BSZ']);
         await expect(lib.getAirportByIata('FRU')).rejects.toThrow(/No data found/);
     });
 });

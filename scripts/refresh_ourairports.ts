@@ -3,7 +3,7 @@
  *
  * What it does:
  *   1. Fills `city` (OurAirports `municipality`) and `city_code` (IATA metro/city
- *      code from data_source/seatsaero_new.json) on every record.
+ *      code from data_source/city_codes.json) on every record.
  *   2. Sets the IATA code on existing records whose IATA is empty when OurAirports
  *      has one for the same ICAO and the code is not already used.
  *   3. Adds airports whose IATA code is missing from the dataset when they have
@@ -15,6 +15,8 @@
  *      OurAirports so a human can review them.
  *   6. Sets `elevation_ft` from OurAirports on every record it matches within 10 km,
  *      and clears impossible values on the rest (scripts/elevation.ts).
+ *   7. Sets `runway_length` to the longest open runway in OurAirports, keeping the current
+ *      value where it has none (scripts/runway_length.ts).
  *
  * Usage:
  *   npx tsx scripts/refresh_ourairports.ts [--csv path] [--runways path]
@@ -32,17 +34,19 @@ import { parse } from 'csv-parse/sync';
 import type { Airport } from '../src/index';
 import { continentFor, dominantContinents } from './continent';
 import { applyElevations, buildElevationIndex } from './elevation';
+import { applyRunwayLengths, createRunwayLookup, type RunwayLengthRow } from './runway_length';
 
-const OURAIRPORTS_URL = 'https://davidmegginson.github.io/ourairports-data/airports.csv';
-const RUNWAYS_URL = 'https://davidmegginson.github.io/ourairports-data/runways.csv';
+export const OURAIRPORTS_URL = 'https://davidmegginson.github.io/ourairports-data/airports.csv';
+export const RUNWAYS_URL = 'https://davidmegginson.github.io/ourairports-data/runways.csv';
 
 const ROOT = path.join(__dirname, '..');
 const AIRPORTS_JSON = path.join(ROOT, 'data/airports.json');
-const SEATSAERO_JSON = path.join(ROOT, 'data_source/seatsaero_new.json');
+const CITY_CODES_JSON = path.join(ROOT, 'data_source/city_codes.json');
 
 /** IATA metro assignments that the city-code source is missing (keyed by airport IATA). */
 const CITY_CODE_OVERRIDES: Record<string, string> = {
     ALY: 'ALY', // Borg El Arab took over ALY in 2025-2026; the source still lists it as HBE
+    BSZ: 'BSZ', // Bishkek changed its code from FRU in August 2025; the source still lists it as FRU
     EWR: 'NYC',
     JPN: 'WAS', // Pentagon; the source lists OCW (Washington, NC)
     LNQ: 'LNQ', // coordinates corrected; the source still has the old position
@@ -75,12 +79,32 @@ const UTC_SNAPSHOT_DATE = new Date(Date.UTC(2024, 6, 15, 12));
 
 const TYPES_ALLOWED_FOR_AUTO_ADD = new Set(['large_airport', 'medium_airport', 'small_airport']);
 const VALID_TYPES = new Set([...TYPES_ALLOWED_FOR_AUTO_ADD, 'heliport', 'seaplane_base', 'closed']);
-const HTTP_URL_RE = /^https?:\/\/\S+$/i;
 
 /** Sanity floor for the OurAirports export; refuses a truncated or error-page download. */
 const MIN_OURAIRPORTS_ROWS = 60_000;
+const MIN_RUNWAY_ROWS = 40_000;
 const FETCH_TIMEOUT_MS = 30_000;
 const FETCH_ATTEMPTS = 3;
+
+export const MAX_RESPONSE_BYTES = 50 * 1024 * 1024; // 50 MiB
+export const MAX_REDIRECTS = 5;
+export const ALLOWED_DOWNLOAD_HOSTS = new Set(['davidmegginson.github.io']);
+
+export interface AnomalyLimits {
+    maxAdded: number;
+    maxRemoved: number;
+    maxRecordDeltaRatio: number;
+    maxCoordinateChanges: number;
+    maxUrlHostChanges: number;
+}
+
+export const DEFAULT_ANOMALY_LIMITS: AnomalyLimits = {
+    maxAdded: 500,
+    maxRemoved: 0,
+    maxRecordDeltaRatio: 0.05,
+    maxCoordinateChanges: 50,
+    maxUrlHostChanges: 50,
+};
 
 function isAutoAddEligible(row: OARow): boolean {
     return row.scheduled_service === 'yes' && TYPES_ALLOWED_FOR_AUTO_ADD.has(row.type);
@@ -104,13 +128,7 @@ interface OARow {
     wikipedia_link: string;
 }
 
-interface RunwayRow {
-    airport_ident: string;
-    length_ft: string;
-    closed: string;
-}
-
-type AirportRecord = Airport & { city: string; city_code: string };
+export type AirportRecord = Airport & { city: string; city_code: string };
 
 // ---------------------------------------------------------------------------
 // Args
@@ -126,19 +144,131 @@ const EXTRA_ADDS = new Set((argValue('--add') || '').split(',').map(s => s.trim(
 const SUMMARY_PATH = argValue('--summary');
 const JSON_PATH = argValue('--json');
 const AUTO_ADD = !process.argv.includes('--no-auto-add');
+const ALLOW_ANOMALIES = process.argv.includes('--allow-anomalies');
 
-async function loadText(localPath: string | undefined, url: string): Promise<string> {
+export interface LoadTextOptions {
+    maxBytes?: number;
+    maxRedirects?: number;
+    allowedHosts?: ReadonlySet<string>;
+    timeoutMs?: number;
+    attempts?: number;
+    fetchImpl?: typeof fetch;
+}
+
+/** Validates that a download/redirect URL uses HTTPS and an allowed hostname. */
+export function validateDownloadUrl(rawUrl: string, allowedHosts: ReadonlySet<string>): URL {
+    let parsed: URL;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        throw new Error(`Invalid download URL: ${rawUrl}`);
+    }
+    if (parsed.protocol !== 'https:') {
+        throw new Error(`Refusing non-HTTPS download URL: ${parsed.href}`);
+    }
+    if (parsed.username || parsed.password) {
+        throw new Error(`Refusing download URL with embedded credentials: ${parsed.origin}${parsed.pathname}`);
+    }
+    if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
+        throw new Error(`Refusing unexpected download host "${parsed.hostname}" (allowed: ${[...allowedHosts].join(', ')})`);
+    }
+    return parsed;
+}
+
+/** Reads a Fetch Response body as UTF-8 while enforcing a strict byte ceiling. */
+async function readTextWithLimit(res: Response, url: string, maxBytes: number): Promise<string> {
+    const declared = res.headers.get('content-length');
+    if (declared !== null) {
+        const len = Number(declared);
+        if (Number.isFinite(len) && len > maxBytes) {
+            await res.body?.cancel().catch(() => {});
+            throw new Error(`Response from ${url} exceeds byte limit (${len} > ${maxBytes})`);
+        }
+    }
+    if (!res.body) return '';
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            total += value.byteLength;
+            if (total > maxBytes) {
+                await reader.cancel().catch(() => {});
+                throw new Error(`Response from ${url} exceeds byte limit (>${maxBytes} bytes)`);
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    return Buffer.concat(chunks, total).toString('utf8');
+}
+
+class NonRetryableDownloadError extends Error {}
+
+export async function loadText(localPath: string | undefined, url: string, options: LoadTextOptions = {}): Promise<string> {
     if (localPath) return fs.readFileSync(localPath, 'utf8');
+    const maxBytes = options.maxBytes ?? MAX_RESPONSE_BYTES;
+    const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
+    const allowedHosts = options.allowedHosts ?? ALLOWED_DOWNLOAD_HOSTS;
+    const timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+    const attempts = options.attempts ?? FETCH_ATTEMPTS;
+    const fetchImpl = options.fetchImpl ?? fetch;
+
+    const initialUrl = validateDownloadUrl(url, allowedHosts);
+
     let lastError: unknown;
-    for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
         try {
-            const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-            if (!res.ok) throw new Error(`Failed to download ${url}: ${res.status}`);
-            return await res.text();
+            let current = initialUrl;
+            let redirects = 0;
+            for (;;) {
+                const res = await fetchImpl(current.href, {
+                    redirect: 'manual',
+                    signal: AbortSignal.timeout(timeoutMs),
+                });
+                if (res.status >= 300 && res.status < 400) {
+                    const location = res.headers.get('location');
+                    if (!location) {
+                        throw new NonRetryableDownloadError(`Redirect (${res.status}) from ${current.href} missing Location header`);
+                    }
+                    if (redirects >= maxRedirects) {
+                        throw new NonRetryableDownloadError(`Too many redirects (>${maxRedirects}) fetching ${initialUrl.href}`);
+                    }
+                    let nextRaw: string;
+                    try {
+                        nextRaw = new URL(location, current).href;
+                    } catch {
+                        throw new NonRetryableDownloadError(`Invalid redirect URL "${location}" from ${current.href}`);
+                    }
+                    try {
+                        current = validateDownloadUrl(nextRaw, allowedHosts);
+                    } catch (err) {
+                        throw new NonRetryableDownloadError(err instanceof Error ? err.message : String(err));
+                    }
+                    redirects++;
+                    continue;
+                }
+                if (!res.ok) throw new Error(`Failed to download ${current.href}: ${res.status}`);
+                try {
+                    return await readTextWithLimit(res, current.href, maxBytes);
+                } catch (err) {
+                    if (err instanceof Error && err.message.includes('exceeds byte limit')) {
+                        throw new NonRetryableDownloadError(err.message);
+                    }
+                    throw err;
+                }
+            }
         } catch (err) {
+            if (err instanceof NonRetryableDownloadError) {
+                throw new Error(err.message);
+            }
             lastError = err;
-            if (attempt < FETCH_ATTEMPTS) {
-                console.warn(`⚠️  Download failed (attempt ${attempt}/${FETCH_ATTEMPTS}): ${err instanceof Error ? err.message : String(err)}`);
+            if (attempt < attempts) {
+                console.warn(`⚠️  Download failed (attempt ${attempt}/${attempts}): ${err instanceof Error ? err.message : String(err)}`);
                 await new Promise(resolve => setTimeout(resolve, attempt * 2000));
             }
         }
@@ -186,10 +316,120 @@ function coordinate(value: string | undefined, min: number, max: number): number
     return Number.isFinite(n) && n >= min && n <= max ? n : null;
 }
 
-/** Empty string unless the remote value is a usable http(s) URL. */
-function httpUrl(value: string | undefined): string {
-    const url = (value || '').trim();
-    return HTTP_URL_RE.test(url) ? url : '';
+/** Normalized http(s) URL parsed via `new URL()`, or empty string if invalid/disallowed. */
+export function httpUrl(value: string | undefined): string {
+    const raw = (value || '').trim();
+    if (!raw || /[\s\u0000-\u001f\u007f]/.test(raw)) return '';
+    try {
+        const parsed = new URL(raw);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+        if (parsed.username || parsed.password) return '';
+        if (!parsed.hostname) return '';
+        return parsed.href;
+    } catch {
+        return '';
+    }
+}
+
+export interface AnomalyCheckResult {
+    ok: boolean;
+    errors: string[];
+    stats: {
+        beforeCount: number;
+        afterCount: number;
+        added: number;
+        removed: number;
+        coordinateChanges: number;
+        urlHostChanges: number;
+    };
+}
+
+function recordKey(record: AirportRecord): string | null {
+    const icao = typeof record.icao === 'string' ? record.icao : '';
+    if (icao) return `icao:${icao}`;
+    if (record.iata) return `iata:${record.iata}`;
+    return null;
+}
+
+function urlHost(raw: unknown): string {
+    if (typeof raw !== 'string' || !raw.trim()) return '';
+    try {
+        return new URL(raw.trim()).hostname.toLowerCase();
+    } catch {
+        return '';
+    }
+}
+
+const TRACKED_URL_FIELDS = ['website', 'wikipedia', 'flightradar24_url', 'radarbox_url', 'flightaware_url'] as const;
+
+/** Detects anomalous bulk record, coordinate, or URL-host changes between dataset snapshots. */
+export function checkRefreshAnomalies(
+    before: AirportRecord[],
+    after: AirportRecord[],
+    limits: AnomalyLimits = DEFAULT_ANOMALY_LIMITS,
+): AnomalyCheckResult {
+    const beforeMap = new Map<string, AirportRecord>();
+    const afterMap = new Map<string, AirportRecord>();
+    for (const r of before) {
+        const k = recordKey(r);
+        if (k) beforeMap.set(k, r);
+    }
+    for (const r of after) {
+        const k = recordKey(r);
+        if (k) afterMap.set(k, r);
+    }
+
+    let added = 0;
+    let removed = 0;
+    let coordinateChanges = 0;
+    let urlHostChanges = 0;
+
+    for (const k of afterMap.keys()) {
+        if (!beforeMap.has(k)) added++;
+    }
+    for (const [k, prev] of beforeMap.entries()) {
+        const next = afterMap.get(k);
+        if (!next) {
+            removed++;
+            continue;
+        }
+        if (prev.latitude !== next.latitude || prev.longitude !== next.longitude) {
+            coordinateChanges++;
+        }
+        for (const field of TRACKED_URL_FIELDS) {
+            const prevHost = urlHost(prev[field]);
+            const nextHost = urlHost(next[field]);
+            if (prevHost && nextHost && prevHost !== nextHost) {
+                urlHostChanges++;
+            }
+        }
+    }
+
+    const errors: string[] = [];
+    if (added > limits.maxAdded) {
+        errors.push(`Too many records added: ${added} (limit ${limits.maxAdded})`);
+    }
+    if (removed > limits.maxRemoved) {
+        errors.push(`Unexpected records removed: ${removed} (limit ${limits.maxRemoved})`);
+    }
+    if (before.length > 0) {
+        const ratio = Math.abs(after.length - before.length) / before.length;
+        if (ratio > limits.maxRecordDeltaRatio) {
+            errors.push(`Record count changed by ${(ratio * 100).toFixed(2)}% (limit ${(limits.maxRecordDeltaRatio * 100).toFixed(2)}%)`);
+        }
+    }
+    if (coordinateChanges > limits.maxCoordinateChanges) {
+        errors.push(`Too many coordinate changes: ${coordinateChanges} (limit ${limits.maxCoordinateChanges})`);
+    }
+    if (urlHostChanges > limits.maxUrlHostChanges) {
+        errors.push(`Too many URL host changes: ${urlHostChanges} (limit ${limits.maxUrlHostChanges})`);
+    }
+
+    return {
+        ok: errors.length === 0,
+        errors,
+        stats: { beforeCount: before.length, afterCount: after.length, added, removed, coordinateChanges, urlHostChanges },
+    };
 }
 
 /** Municipality without surrounding whitespace or stray trailing commas ("Zephyr," -> "Zephyr"). */
@@ -249,35 +489,32 @@ function toAsciiJson(value: unknown): string {
 
 async function main(): Promise<void> {
     const oaRows = parse(await loadText(argValue('--csv'), OURAIRPORTS_URL), { columns: true, skip_empty_lines: true }) as OARow[];
-    const runwayRows = parse(await loadText(argValue('--runways'), RUNWAYS_URL), { columns: true, skip_empty_lines: true }) as RunwayRow[];
+    const runwayRows = parse(await loadText(argValue('--runways'), RUNWAYS_URL), { columns: true, skip_empty_lines: true }) as RunwayLengthRow[];
     if (oaRows.length < MIN_OURAIRPORTS_ROWS) {
         throw new Error(`Refusing to continue: OurAirports returned ${oaRows.length} rows (expected at least ${MIN_OURAIRPORTS_ROWS}); the export is probably truncated`);
     }
+    if (runwayRows.length < MIN_RUNWAY_ROWS) {
+        throw new Error(`Refusing to continue: OurAirports returned ${runwayRows.length} runways (expected at least ${MIN_RUNWAY_ROWS}); the export is probably truncated`);
+    }
     const data = JSON.parse(fs.readFileSync(AIRPORTS_JSON, 'utf8')) as AirportRecord[];
+    const beforeSnapshot = structuredClone(data);
 
-    const seatsaero = fs.existsSync(SEATSAERO_JSON)
-        ? (JSON.parse(fs.readFileSync(SEATSAERO_JSON, 'utf8')) as Array<{ iata: string; city_code: string; latitude: string; longitude: string }>)
+    const cityCodeRows = fs.existsSync(CITY_CODES_JSON)
+        ? (JSON.parse(fs.readFileSync(CITY_CODES_JSON, 'utf8')) as Array<{ iata: string; city_code: string; latitude: string; longitude: string }>)
         : [];
-    const seatsaeroByIata = new Map<string, { city_code: string; lat: number; lon: number }>();
-    for (const s of seatsaero) {
+    const cityCodeByIata = new Map<string, { city_code: string; lat: number; lon: number }>();
+    for (const s of cityCodeRows) {
         if (s.iata && /^[A-Z]{3}$/.test(s.city_code || '')) {
-            seatsaeroByIata.set(s.iata, { city_code: s.city_code, lat: Number(s.latitude), lon: Number(s.longitude) });
+            cityCodeByIata.set(s.iata, { city_code: s.city_code, lat: Number(s.latitude), lon: Number(s.longitude) });
         }
     }
     /** City code for an IATA code at a location; ignores source records for a different airport that reuses the code. */
     const cityCodeFor = (iata: string, lat: number, lon: number): string => {
         if (!iata) return '';
         if (CITY_CODE_OVERRIDES[iata]) return CITY_CODE_OVERRIDES[iata];
-        const s = seatsaeroByIata.get(iata);
+        const s = cityCodeByIata.get(iata);
         return s && haversine(lat, lon, s.lat, s.lon) <= MAX_MATCH_DISTANCE_KM ? s.city_code : '';
     };
-
-    const longestRunway = new Map<string, number>();
-    for (const r of runwayRows) {
-        const len = num(r.length_ft);
-        if (r.closed === '1' || len === null) continue;
-        if (len > (longestRunway.get(r.airport_ident) ?? 0)) longestRunway.set(r.airport_ident, len);
-    }
 
     const oaByCode = new Map<string, OARow>();
     const oaByIata = new Map<string, OARow>();
@@ -304,6 +541,7 @@ async function main(): Promise<void> {
         cityFilled: 0,
         cityCodeFilled: 0,
         elevation: '',
+        runwayLength: '',
     };
 
     // 1 + 2: enrich existing records
@@ -351,7 +589,7 @@ async function main(): Promise<void> {
 
     function setCityCode(airport: AirportRecord): void {
         // data_source/ is not in git; without the city-code source (e.g. in CI) keep existing values.
-        if (seatsaero.length === 0) {
+        if (cityCodeRows.length === 0) {
             airport.city_code = CITY_CODE_OVERRIDES[airport.iata] ?? airport.city_code ?? '';
             return;
         }
@@ -419,10 +657,10 @@ async function main(): Promise<void> {
             scheduled_service: row.scheduled_service === 'yes' ? 'TRUE' : 'FALSE',
             wikipedia: httpUrl(row.wikipedia_link),
             website: httpUrl(row.home_link),
-            runway_length: longestRunway.get(row.ident) ?? null,
+            runway_length: null, // set in step 7
             ...trackingUrls(iata, icao),
             city: cleanCity(row.municipality),
-            city_code: seatsaero.length > 0 ? cityCodeFor(iata, lat, lon) : (CITY_CODE_OVERRIDES[iata] ?? ''),
+            city_code: cityCodeRows.length > 0 ? cityCodeFor(iata, lat, lon) : (CITY_CODE_OVERRIDES[iata] ?? ''),
         };
         data.push(record);
         usedIata.add(iata);
@@ -434,8 +672,17 @@ async function main(): Promise<void> {
     const elevation = applyElevations(data, buildElevationIndex(oaRows));
     log.elevation = `updated ${elevation.updated}, filled ${elevation.filled}, cleared ${elevation.nulled}, overridden ${elevation.overridden}`;
 
+    // 7: longest open runway, also after 3
+    const runwayLength = applyRunwayLengths(data, createRunwayLookup(oaRows, runwayRows));
+    log.runwayLength = `updated ${runwayLength.updated}, filled ${runwayLength.filled}, cleared ${runwayLength.cleared}`;
+
     for (const code of EXTRA_ADDS) {
         if (!usedIata.has(code)) console.warn(`⚠️  --add ${code}: not found in OurAirports or could not be added`);
+    }
+
+    const anomalies = checkRefreshAnomalies(beforeSnapshot, data);
+    if (!anomalies.ok && !ALLOW_ANOMALIES) {
+        throw new Error(`Refusing to proceed due to anomalous dataset changes (pass --allow-anomalies to override):\n- ${anomalies.errors.join('\n- ')}`);
     }
 
     // Report
@@ -444,6 +691,8 @@ async function main(): Promise<void> {
     lines.push(`- Records: ${data.length}`);
     lines.push(`- city changed: ${log.cityFilled}, city_code changed: ${log.cityCodeFilled}`);
     lines.push(`- elevation_ft: ${log.elevation}`);
+    lines.push(`- runway_length: ${log.runwayLength}`);
+    lines.push(`- anomalies: ${anomalies.ok ? 'none' : anomalies.errors.join('; ')}`);
     lines.push('', `### ${WRITE ? 'Added' : 'To add'} (${log.added.length})`, ...log.added.map(s => `- ${s}`));
     if (!AUTO_ADD) {
         lines.push('', `### New scheduled-service airports to review (${log.candidates.length})`, ...log.candidates.map(s => `- ${s}`));
@@ -463,6 +712,8 @@ async function main(): Promise<void> {
             iataConflicts: log.iataConflicts.length,
             cityChanged: log.cityFilled,
             cityCodeChanged: log.cityCodeFilled,
+            coordinateChanges: anomalies.stats.coordinateChanges,
+            urlHostChanges: anomalies.stats.urlHostChanges,
         }) + '\n');
     }
 
@@ -474,7 +725,9 @@ async function main(): Promise<void> {
     }
 }
 
-main().catch(err => {
-    console.error(err);
-    process.exit(1);
-});
+if (require.main === module) {
+    main().catch(err => {
+        console.error(err);
+        process.exit(1);
+    });
+}

@@ -1,6 +1,19 @@
-import { ungzip } from 'pako';
+import { BoundedCache } from './bounded_cache';
+import { AirportNotFoundError, noMatches, unknownAirport, ValidationError } from './errors';
+import { base64ToBytes, gunzipToText } from './gzip';
+import { hasLocalScript, localAirportNames, localCityCodes, localLength, normalizeLocal } from './local_names';
+import { SearchIndex } from './search_index';
+import {
+    greatCircleGeometry,
+    initialBearing,
+    type GeoJSONFeature,
+    type GeoJSONFeatureCollection,
+    type GeoJSONLineString,
+    type GeoJSONMultiLineString,
+    type GeoJSONPoint,
+} from './geojson';
 import { currentTimeZoneName } from './tz_renames';
-import { clearPayload, getPayload } from './state';
+import { clearPayload, getPayload, getPayloadMeta, type CompressedPayload } from './state';
 
 // ============================================================================
 // Types & Interfaces
@@ -202,6 +215,25 @@ export interface DistanceMatrix {
     distances: Record<string, Record<string, number>>;
 }
 
+/** Great-circle distance and direction between two airports, from {@link distanceAndBearing}. */
+export interface DistanceAndBearing {
+    /** Great-circle distance in kilometers, as in {@link calculateDistance}. */
+    distanceKm: number;
+    /** True bearing on departure, in degrees clockwise from north (0 up to 360). */
+    initialBearing: number;
+    /** True bearing on arrival, in degrees clockwise from north (0 up to 360). */
+    finalBearing: number;
+}
+
+/** An airport as a GeoJSON point. Its properties are the airport's fields without the coordinates. */
+export type AirportFeature<T extends Airport = Airport> = GeoJSONFeature<GeoJSONPoint, Omit<T, 'latitude' | 'longitude'>>;
+
+/** One leg of a route as a GeoJSON line. `from` and `to` are the codes as given, trimmed and uppercased. */
+export type RouteLegFeature = GeoJSONFeature<
+    GeoJSONLineString | GeoJSONMultiLineString,
+    { from: string; to: string } & DistanceAndBearing
+>;
+
 /** Sort criteria for ranking airports */
 export type SortBy = 'runway' | 'elevation';
 
@@ -269,6 +301,16 @@ export interface AirportLocalTime {
     isDst: boolean;
 }
 
+/** One instant shown at two airports, returned by {@link convertAirportTime}. */
+export interface AirportTimeConversion {
+    /** Local time at the first airport. */
+    from: AirportLocalTime;
+    /** Local time at the second airport. */
+    to: AirportLocalTime;
+    /** Hours the second airport is ahead of the first at that instant (negative when behind). */
+    differenceHours: number;
+}
+
 /** Options for {@link formatAirportTime}: any Intl.DateTimeFormat option plus `date` and `locale`. */
 export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
     /** The instant to format (default: now). */
@@ -286,6 +328,7 @@ export interface FormatAirportTimeOptions extends Intl.DateTimeFormatOptions {
 let airportsData: Airport[] | null = null;
 let iataIndex: Map<string, Airport[]> | null = null;
 let icaoIndex: Map<string, Airport[]> | null = null;
+let faaIndex: Map<string, Airport[]> | null = null;
 let countryIndex: Map<string, Airport[]> | null = null;
 let continentIndex: Map<string, Airport[]> | null = null;
 let timezoneIndex: Map<string, Airport[]> | null = null;
@@ -295,6 +338,7 @@ let cityCodeIndex: Map<string, Airport[]> | null = null;
 let airportIndex: Map<Airport, number> | null = null;
 let importanceScores: number[] | null = null;
 let searchKeys: SearchKey[] | null = null;
+let searchIndex: SearchIndex | null = null;
 const continentSortCache = new Map<string, Airport[]>();
 
 interface SearchKey {
@@ -336,48 +380,13 @@ function toRad(deg: number): number {
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const dLat = toRad(lat2 - lat1);
     const dLon = toRad(lon2 - lon1);
-    const a =
+    // Rounding can take this just above 1 for antipodal points, which would give NaN below.
+    const a = Math.min(1,
         Math.sin(dLat / 2) * Math.sin(dLat / 2) +
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        Math.sin(dLon / 2) * Math.sin(dLon / 2));
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return EARTH_RADIUS_KM * c;
-}
-
-/**
- * Decodes a base64 string into raw bytes.
- * Uses the `atob` global, available in both Node.js (16+) and browsers.
- * @private
- */
-function base64ToBytes(base64: string): Uint8Array {
-    // Node, Bun and Deno decode base64 natively and much faster than atob.
-    const BufferCtor = (globalThis as { Buffer?: { from(input: string, encoding: string): Uint8Array } }).Buffer;
-    if (BufferCtor) return BufferCtor.from(base64, 'base64');
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
-}
-
-/**
- * Decompresses a gzip payload to text. Node's built-in zlib is used when available
- * (much faster than pako); the browser bundle falls back to pako.
- * @private
- */
-function gunzipToText(bytes: Uint8Array): string {
-    const getBuiltinModule = (globalThis as {
-        process?: { getBuiltinModule?: (id: string) => { gunzipSync(input: Uint8Array): Uint8Array } };
-    }).process?.getBuiltinModule;
-    if (typeof getBuiltinModule === 'function') {
-        try {
-            return new TextDecoder().decode(getBuiltinModule('zlib').gunzipSync(bytes));
-        } catch {
-            // Edge runtimes can expose `process` without zlib; fall through to pako.
-        }
-    }
-    return ungzip(bytes, { toText: true } as const);
 }
 
 /**
@@ -399,16 +408,46 @@ function fromColumns(parsed: Airport[] | Record<string, unknown[]>): Airport[] {
     return rows;
 }
 
+const SHARED_ROWS_KEY = Symbol.for('airport-data-js.rows');
+
 /**
- * Decompresses the gzipped airport data into a usable array.
+ * Rows shared by every copy of this module in the process, keyed by payload object.
+ * In Node the CJS and ESM bundles load the same `payload.*.js` module, so an app that
+ * ends up with both decompresses the data once. The full and lite payloads are
+ * different objects, as are those of two installed versions, so they never mix.
+ * Rows are never mutated: every public function returns copies.
+ * @private
+ */
+function sharedRows(): WeakMap<CompressedPayload, Airport[]> {
+    const holder = globalThis as { [SHARED_ROWS_KEY]?: WeakMap<CompressedPayload, Airport[]> };
+    const existing = holder[SHARED_ROWS_KEY];
+    if (existing instanceof WeakMap) return existing;
+    const created = new WeakMap<CompressedPayload, Airport[]>();
+    try {
+        // Non-enumerable, so it stays out of the way of code that lists globals.
+        Object.defineProperty(globalThis, SHARED_ROWS_KEY, { value: created, configurable: true, writable: true });
+    } catch {
+        // A frozen global (e.g. SES): each copy keeps its own rows.
+    }
+    return created;
+}
+
+/**
+ * Decompresses the gzipped airport data into a usable array, or reuses the rows
+ * another copy of this module already built from the same payload.
  * Lazy loads the data on first access.
  * @private
  */
 function getData(): Airport[] {
     if (!airportsData) {
-        const bytes = base64ToBytes(getPayload().gzip);
-        const json = gunzipToText(bytes);
-        airportsData = fromColumns(JSON.parse(json));
+        const payload = getPayload();
+        const shared = sharedRows();
+        let rows = shared.get(payload);
+        if (!rows) {
+            rows = fromColumns(JSON.parse(gunzipToText(base64ToBytes(payload.gzip))));
+            shared.set(payload, rows);
+        }
+        airportsData = rows;
         // The 1.2 MB base64 string is no longer needed once the rows exist.
         clearPayload();
     }
@@ -481,6 +520,15 @@ function getIcaoIndex(): Map<string, Airport[]> {
 }
 
 /**
+ * Builds and returns an index of airports by FAA location identifier.
+ * @private
+ */
+function getFaaIndex(): Map<string, Airport[]> {
+    if (!faaIndex) faaIndex = buildIndex(airport => airport.faa_code);
+    return faaIndex;
+}
+
+/**
  * Builds and returns an index of airports by country code.
  * @private
  */
@@ -539,6 +587,17 @@ function normalizeText(value: string): string {
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-z0-9]+/g, ' ')
         .trim();
+}
+
+/**
+ * Throws unless a query has at least 2 letters or digits, in any script.
+ * @private
+ */
+function assertSearchable(query: string): void {
+    const length = hasLocalScript(query) ? localLength(normalizeLocal(query)) : normalizeText(query).length;
+    if (length < 2) {
+        throw new ValidationError("Search query must contain at least 2 letters or digits.");
+    }
 }
 
 /**
@@ -606,6 +665,17 @@ function getSearchKeys(): SearchKey[] {
 }
 
 /**
+ * Builds and returns the index that finds candidate rows for {@link _search}.
+ * @private
+ */
+function getSearchIndex(): SearchIndex {
+    if (!searchIndex) {
+        searchIndex = new SearchIndex(getSearchKeys(), getData().map(({ iata, icao }) => ({ iata: iata || '', icao: icao || '' })));
+    }
+    return searchIndex;
+}
+
+/**
  * Importance bonus used to break ties in ranking: bigger, scheduled airports first,
  * then airports with an IATA code, then longer runways (0-16 points).
  * Stays well below the gap between search tiers.
@@ -653,8 +723,10 @@ function getImportanceScores(): number[] {
  * @private
  */
 function sortByImportance(airports: Airport[]): Airport[] {
+    const scores = getImportanceScores();
+    const index = getAirportIndex();
     return airports
-        .map((airport, i) => ({ airport, i, score: importanceScore(airport) }))
+        .map((airport, i) => ({ airport, i, score: scores[index.get(airport)!] }))
         .sort((a, b) => b.score - a.score || a.i - b.i)
         .map(entry => entry.airport);
 }
@@ -740,7 +812,7 @@ function hasScheduledService(airport: Airport): boolean {
  */
 function validateRegex(data: string, regex: RegExp, errorMessage: string): void {
     if (!regex.test(data)) {
-        throw new Error(errorMessage);
+        throw new ValidationError(errorMessage);
     }
 }
 
@@ -829,49 +901,59 @@ function normalizeFilterValue(key: string, value: unknown): unknown {
             if (normalized === 'true' || normalized === 'yes') return true;
             if (normalized === 'false' || normalized === 'no') return false;
         }
-        throw new Error("Invalid value for filter 'scheduled_service'. Expected a boolean or \"TRUE\"/\"FALSE\".");
+        throw new ValidationError("Invalid value for filter 'scheduled_service'. Expected a boolean or \"TRUE\"/\"FALSE\".");
     }
     if (key === 'has_scheduled_service') {
         if (typeof value !== 'boolean') {
-            throw new Error("Invalid value for filter 'has_scheduled_service'. Expected a boolean.");
+            throw new ValidationError("Invalid value for filter 'has_scheduled_service'. Expected a boolean.");
         }
         return value;
     }
     if (NUMBER_FILTER_KEYS.has(key)) {
         if (typeof value !== 'number' || !isFinite(value)) {
-            throw new Error(`Invalid value for filter '${key}'. Expected a finite number.`);
+            throw new ValidationError(`Invalid value for filter '${key}'. Expected a finite number.`);
         }
         return value;
     }
     if (NULLABLE_NUMBER_FILTER_KEYS.has(key)) {
         if (value === null) return null;
         if (typeof value !== 'number' || !isFinite(value)) {
-            throw new Error(`Invalid value for filter '${key}'. Expected a finite number or null.`);
+            throw new ValidationError(`Invalid value for filter '${key}'. Expected a finite number or null.`);
         }
         return value;
     }
     if (typeof value !== 'string') {
-        throw new Error(`Invalid value for filter '${key}'. Expected a string.`);
+        throw new ValidationError(`Invalid value for filter '${key}'. Expected a string.`);
     }
     if (UPPERCASE_FILTER_KEYS.has(key)) return value.trim().toUpperCase();
     if (key === 'type') return value.trim().toLowerCase();
     return value;
 }
 
+/** @private */
+function assertFilterObject(filters: unknown): asserts filters is AirportFilters {
+    if (filters === null || typeof filters !== 'object' || Array.isArray(filters)) {
+        throw new ValidationError("Invalid filters. Provide an object of filter criteria.");
+    }
+}
+
+/** True if any filter has a value (undefined values are ignored, as in findAirports). */
+function hasActiveFilters(filters: AirportFilters): boolean {
+    return Object.values(filters).some(v => v !== undefined);
+}
+
 /**
- * Internal implementation of findAirports that returns references (no copies).
+ * Resolves filters to a candidate list, narrowed by index where possible, and a check for the rest.
  * @private
  */
-function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
-    if (filters === null || typeof filters !== 'object' || Array.isArray(filters)) {
-        throw new Error("Invalid filters. Provide an object of filter criteria.");
-    }
+function prepareFilters(filters: AirportFilters): { candidates: Airport[]; matches: (airport: Airport) => boolean } {
+    assertFilterObject(filters);
 
     const activeFilters: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(filters)) {
         if (value === undefined) continue;
         if (!ALLOWED_FILTER_KEYS.has(key)) {
-            throw new Error(`Unrecognized filter key: '${key}'. Allowed keys: ${[...ALLOWED_FILTER_KEYS].join(', ')}`);
+            throw new ValidationError(`Unrecognized filter key: '${key}'. Allowed keys: ${[...ALLOWED_FILTER_KEYS].join(', ')}`);
         }
         activeFilters[key] = normalizeFilterValue(key, value);
     }
@@ -915,9 +997,7 @@ function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
         }
     }
 
-    const airports = candidateSet !== null ? candidateSet : getData();
-
-    const results = airports.filter(airport => {
+    const matches = (airport: Airport): boolean => {
         for (const key of filterKeys) {
             const filterValue = activeFilters[key];
             switch (key) {
@@ -952,9 +1032,49 @@ function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
             }
         }
         return true;
-    });
+    };
 
-    return results;
+    return { candidates: candidateSet ?? getData(), matches };
+}
+
+/**
+ * Internal implementation of findAirports that returns references (no copies).
+ * @private
+ */
+function _findAirportsInternal(filters: AirportFilters = {}): Airport[] {
+    const { candidates, matches } = prepareFilters(filters);
+    return candidates.filter(matches);
+}
+
+/**
+ * Counts matching airports without building a result array.
+ * @private
+ */
+function _countAirports(filters: AirportFilters): number {
+    const { candidates, matches } = prepareFilters(filters);
+    let count = 0;
+    for (const airport of candidates) if (matches(airport)) count++;
+    return count;
+}
+
+// ============================================================================
+// Dataset Loading
+// ============================================================================
+
+/**
+ * Loads the airport rows at startup or during idle time. The first call
+ * decompresses the data synchronously. Lookup indexes remain lazy.
+ * Repeated calls reuse the same rows.
+ */
+export async function preload(): Promise<void> {
+    getData();
+}
+
+export { preload as warmUp };
+
+/** Returns whether this entry point has loaded its rows, without loading them. */
+export function isDataLoaded(): boolean {
+    return airportsData !== null;
 }
 
 // ============================================================================
@@ -981,7 +1101,7 @@ export async function getAirportByIata(iataCode: string = ''): Promise<Airport[]
     const index = getIataIndex();
     const results = index.get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for IATA code: ${code}`);
+        throw new AirportNotFoundError(`No data found for IATA code: ${code}`, [code]);
     }
     return copyAirports(results);
 }
@@ -1005,7 +1125,69 @@ export async function getAirportByIcao(icaoCode: string = ''): Promise<Airport[]
     const index = getIcaoIndex();
     const results = index.get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for ICAO code: ${code}`);
+        throw new AirportNotFoundError(`No data found for ICAO code: ${code}`, [code]);
+    }
+    return copyAirports(results);
+}
+
+/**
+ * Finds airports by their 3-character FAA location identifier.
+ *
+ * @param faaCode - The FAA location identifier (e.g., '80F').
+ * @returns Array of matching airport objects.
+ * @throws If the FAA code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [airport] = await getAirportByFaaCode('80F');
+ * console.log(airport.airport); // "Antlers Airport"
+ * ```
+ */
+export async function getAirportByFaaCode(faaCode: string = ''): Promise<Airport[]> {
+    const code = normalizeCode(faaCode);
+    validateRegex(code, /^[A-Z0-9]{3}$/, "Invalid FAA code format. Please provide a 3-character alphanumeric code, e.g., '80F'.");
+    const results = getFaaIndex().get(code) || [];
+    if (results.length === 0) {
+        throw new AirportNotFoundError(`No data found for FAA code: ${code}`, [code]);
+    }
+    return copyAirports(results);
+}
+
+/**
+ * Finds airports by IATA, ICAO, or FAA location code.
+ *
+ * Lookup precedence:
+ * 1. 4-character alphanumeric codes are matched against ICAO codes.
+ * 2. 3-character codes are matched against IATA codes first (letters only),
+ *    then against FAA location identifiers.
+ *
+ * @param airportCode - A 3-character IATA/FAA code or 4-character ICAO code.
+ * @returns Array of matching airport objects.
+ * @throws If the code format is invalid or no data is found.
+ *
+ * @example
+ * ```typescript
+ * const [lhr] = await getAirportByAnyCode('LHR');  // IATA
+ * const [egll] = await getAirportByAnyCode('EGLL'); // ICAO
+ * const [antlers] = await getAirportByAnyCode('80F'); // FAA
+ * ```
+ */
+export async function getAirportByAnyCode(airportCode: string = ''): Promise<Airport[]> {
+    const code = normalizeCode(airportCode);
+    validateRegex(code, /^[A-Z0-9]{3,4}$/, "Invalid airport code format. Please provide a 3-character IATA/FAA code or 4-character ICAO code.");
+    let results: Airport[] = [];
+    if (code.length === 4) {
+        results = getIcaoIndex().get(code) || [];
+    } else {
+        if (/^[A-Z]{3}$/.test(code)) {
+            results = getIataIndex().get(code) || [];
+        }
+        if (results.length === 0) {
+            results = getFaaIndex().get(code) || [];
+        }
+    }
+    if (results.length === 0) {
+        throw new AirportNotFoundError(`No data found for airport code: ${code}`, [code]);
     }
     return copyAirports(results);
 }
@@ -1017,6 +1199,7 @@ export async function getAirportByIcao(icaoCode: string = ''): Promise<Airport[]
  * @param countryCode - The ISO 3166-1 alpha-2 country code (e.g., 'US').
  * @returns Array of matching airport objects.
  * @throws If the country code format is invalid or no data is found.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -1030,7 +1213,7 @@ export async function getAirportByCountryCode(countryCode: string = ''): Promise
     const index = getCountryIndex();
     const results = index.get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for Country Code: ${code}`);
+        return noMatches('getAirportByCountryCode', new AirportNotFoundError(`No data found for Country Code: ${code}`, [code]));
     }
     return copyAirports(results);
 }
@@ -1045,6 +1228,7 @@ export async function getAirportByCountryCode(countryCode: string = ''): Promise
  * @param continentCode - The continent code (e.g., 'AS' for Asia).
  * @returns Array of matching airport objects.
  * @throws If the continent code format is invalid or no data is found.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -1058,7 +1242,7 @@ export async function getAirportByContinent(continentCode: string = ''): Promise
     const index = getContinentIndex();
     const results = index.get(code) || [];
     if (results.length === 0) {
-        throw new Error(`No data found for Continent Code: ${continentCode}`);
+        return noMatches('getAirportByContinent', new AirportNotFoundError(`No data found for Continent Code: ${continentCode}`, [code]));
     }
     return copyAirports(results);
 }
@@ -1079,15 +1263,24 @@ export async function getAirportByContinent(continentCode: string = ''): Promise
  */
 export async function searchByName(query: string = ''): Promise<Airport[]> {
     if (typeof query !== 'string') {
-        throw new Error("Search query must be a string.");
+        throw new ValidationError("Search query must be a string.");
     }
     if (query.length > 100) {
-        throw new Error("Search query must not exceed 100 characters.");
+        throw new ValidationError("Search query must not exceed 100 characters.");
+    }
+    assertSearchable(query);
+    if (hasLocalScript(query)) {
+        const localQuery = normalizeLocal(query);
+        const results: Airport[] = [];
+        for (const [code, names] of localAirportNames()) {
+            const airport = names.some(name => name.includes(localQuery)) ? airportWithLocalNames(code) : undefined;
+            if (airport) results.push(airport);
+        }
+        const index = getAirportIndex();
+        if (results.length > 0) return copyAirports(results.sort((a, b) => index.get(a)! - index.get(b)!));
     }
     const normalizedQuery = normalizeText(query);
-    if (normalizedQuery.length < 2) {
-        throw new Error("Search query must contain at least 2 Latin letters or digits.");
-    }
+    if (normalizedQuery.length < 2) return [];
     const keys = getSearchKeys();
     const results = getData().filter((_, i) => keys[i].name.includes(normalizedQuery));
     return copyAirports(results);
@@ -1112,16 +1305,16 @@ export async function searchByName(query: string = ''): Promise<Airport[]> {
  */
 export async function findNearbyAirports(lat: number, lon: number, radiusKm: number = 100, limit?: number): Promise<AirportWithDistance[]> {
     if (typeof lat !== 'number' || !isFinite(lat) || lat < -90 || lat > 90) {
-        throw new Error("Invalid latitude. Must be a finite number between -90 and 90.");
+        throw new ValidationError("Invalid latitude. Must be a finite number between -90 and 90.");
     }
     if (typeof lon !== 'number' || !isFinite(lon) || lon < -180 || lon > 180) {
-        throw new Error("Invalid longitude. Must be a finite number between -180 and 180.");
+        throw new ValidationError("Invalid longitude. Must be a finite number between -180 and 180.");
     }
     if (typeof radiusKm !== 'number' || !isFinite(radiusKm) || radiusKm <= 0) {
-        throw new Error("Invalid radius. Must be a positive finite number in kilometers.");
+        throw new ValidationError("Invalid radius. Must be a positive finite number in kilometers.");
     }
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-        throw new Error("Invalid limit. Must be a positive integer.");
+        throw new ValidationError("Invalid limit. Must be a positive integer.");
     }
 
     const data = getData();
@@ -1184,10 +1377,10 @@ export async function findNearbyAirports(lat: number, lon: number, radiusKm: num
  */
 export async function getAirportsByType(type: string = '', limit?: number): Promise<Airport[]> {
     if (typeof type !== 'string' || type.length === 0) {
-        throw new Error("Invalid type provided.");
+        throw new ValidationError("Invalid type provided.");
     }
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-        throw new Error("Invalid limit. Must be a positive integer.");
+        throw new ValidationError("Invalid limit. Must be a positive integer.");
     }
     const lowerCaseType = type.toLowerCase();
     const index = getTypeIndex();
@@ -1218,6 +1411,7 @@ export async function getAirportsByType(type: string = '', limit?: number): Prom
  * @param code1 - The IATA or ICAO code of the first airport.
  * @param code2 - The IATA or ICAO code of the second airport.
  * @returns The distance in kilometers, or null if an airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -1230,10 +1424,121 @@ export async function calculateDistance(code1: string, code2: string): Promise<n
     const airport2 = _getAirportByCodeDirect(code2);
 
     if (!airport1 || !airport2) {
-        return null;
+        return unknownAirport('calculateDistance', missingCodes([code1, airport1], [code2, airport2]));
     }
 
     return haversineDistance(airport1.latitude, airport1.longitude, airport2.latitude, airport2.longitude);
+}
+
+/**
+ * The codes whose lookup found no airport.
+ * @private
+ */
+function missingCodes(...lookups: Array<[code: string, found: unknown]>): string[] {
+    return lookups.filter(([, found]) => !found).map(([code]) => code);
+}
+
+/** @private */
+function _distanceAndBearing(from: Airport, to: Airport): DistanceAndBearing {
+    return {
+        distanceKm: haversineDistance(from.latitude, from.longitude, to.latitude, to.longitude),
+        initialBearing: initialBearing(from, to),
+        // The direction of travel on arrival is the way back, reversed.
+        finalBearing: from.latitude === to.latitude && from.longitude === to.longitude
+            ? 0
+            : (initialBearing(to, from) + 180) % 360,
+    };
+}
+
+/**
+ * Calculates the great-circle distance between two airports and the bearings along it.
+ * On a great circle the bearing changes on the way, so departure and arrival differ.
+ *
+ * @param fromCode - The IATA or ICAO code of the departure airport.
+ * @param toCode - The IATA or ICAO code of the arrival airport.
+ * @returns Distance and bearings (all 0 for the same airport), or null if an airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
+ *
+ * @example
+ * ```typescript
+ * const leg = await distanceAndBearing('LHR', 'JFK');
+ * console.log(Math.round(leg!.distanceKm));     // 5541
+ * console.log(Math.round(leg!.initialBearing)); // 288
+ * console.log(Math.round(leg!.finalBearing));   // 231
+ * ```
+ */
+export async function distanceAndBearing(fromCode: string, toCode: string): Promise<DistanceAndBearing | null> {
+    const from = _getAirportByCodeDirect(fromCode);
+    const to = _getAirportByCodeDirect(toCode);
+    if (!from || !to) return unknownAirport('distanceAndBearing', missingCodes([fromCode, from], [toCode, to]));
+    return _distanceAndBearing(from, to);
+}
+
+// ============================================================================
+// GeoJSON
+// ============================================================================
+
+function toFeature<T extends Airport>(airport: T): AirportFeature<T> {
+    const { latitude, longitude, ...properties } = airport;
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [longitude, latitude] }, properties };
+}
+
+/**
+ * Converts airports, such as the results of any lookup, to a GeoJSON FeatureCollection of
+ * points. Extra fields on the results (`distance`, `score`) are kept as properties.
+ *
+ * @param airports - Airport objects. Nulls, as returned by {@link getMultipleAirports}, are skipped.
+ * @returns A FeatureCollection with one Point per airport.
+ * @throws If `airports` is not an array.
+ *
+ * @example
+ * ```typescript
+ * const geojson = airportsToGeoJSON(await getAirportsByCity('London'));
+ * L.geoJSON(geojson).addTo(map);
+ * ```
+ */
+export function airportsToGeoJSON<T extends Airport>(airports: ReadonlyArray<T | null>): GeoJSONFeatureCollection<AirportFeature<T>> {
+    if (!Array.isArray(airports)) {
+        throw new ValidationError("Airports must be an array of airport objects.");
+    }
+    const present = (airports as ReadonlyArray<T | null>).filter((airport): airport is T => airport !== null);
+    return { type: 'FeatureCollection', features: present.map(toFeature) };
+}
+
+/**
+ * Builds a GeoJSON FeatureCollection for a route: one great-circle line per leg, then one
+ * point per airport. A leg that crosses the antimeridian is a MultiLineString cut at ±180°.
+ *
+ * @param codes - IATA or ICAO codes in travel order (2-100).
+ * @returns A FeatureCollection of leg lines followed by airport points.
+ * @throws If there are fewer than 2 or more than 100 codes, or any airport is not found.
+ *
+ * @example
+ * ```typescript
+ * const route = await getRouteGeoJSON(['LHR', 'SIN', 'SYD']);
+ * console.log(route.features.length);        // 5 (2 legs, 3 airports)
+ * console.log(route.features[0].properties); // { from: "LHR", to: "SIN", distanceKm: ..., ... }
+ * ```
+ */
+export async function getRouteGeoJSON(codes: string[] = []): Promise<GeoJSONFeatureCollection<RouteLegFeature | AirportFeature>> {
+    if (!Array.isArray(codes) || codes.length < 2) {
+        throw new ValidationError("Codes must be an array with at least 2 airport codes.");
+    }
+    if (codes.length > 100) {
+        throw new ValidationError("Too many codes for a route. Maximum allowed is 100.");
+    }
+    const found = codes.map(code => _getAirportByCodeDirect(code));
+    const invalidCodes = codes.filter((_, i) => found[i] === null);
+    if (invalidCodes.length > 0) {
+        throw new AirportNotFoundError(`Invalid or not found airport codes: ${invalidCodes.join(', ')}`, invalidCodes);
+    }
+    const airports = found as Airport[];
+    const legs = airports.slice(1).map((to, i): RouteLegFeature => ({
+        type: 'Feature',
+        geometry: greatCircleGeometry(airports[i], to),
+        properties: { from: normalizeCode(codes[i]), to: normalizeCode(codes[i + 1]), ..._distanceAndBearing(airports[i], to) },
+    }));
+    return { type: 'FeatureCollection', features: [...legs, ...[...new Set(airports)].map(toFeature)] };
 }
 
 /**
@@ -1297,6 +1602,85 @@ const MATCH_SCORES: Record<SearchMatchType, number> = {
     fuzzy: 1000,
 };
 
+/** Airports with a city code, or the airport with that IATA code if there are none. @private */
+function airportsOfCity(code: string): Airport[] {
+    return getCityCodeIndex().get(code) ?? getIataIndex().get(code) ?? [];
+}
+
+/** The airport for a code in {@link localAirportNames}, if this dataset has it (lite may not). @private */
+function airportWithLocalNames(code: string): Airport | undefined {
+    return (code.length === 3 ? getIataIndex() : getIcaoIndex()).get(code)?.[0];
+}
+
+/**
+ * Ranked search for a query with non-Latin letters, against city and airport names in
+ * their own scripts. Scores use the same tiers as {@link _search}. Every match is returned.
+ * @private
+ */
+function _searchLocalNames(query: string, passes: (airport: Airport) => boolean): Array<{ airport: Airport; score: number; matchType: SearchMatchType }> {
+    const q = normalizeLocal(query);
+    if (localLength(q) < 2) return [];
+    const words = q.split(' ');
+    const data = getData();
+    const index = getAirportIndex();
+    const importance = getImportanceScores();
+    const best = new Map<number, { airport: Airport; score: number; matchType: SearchMatchType }>();
+    const add = (airport: Airport, tier: number, matchType: SearchMatchType): void => {
+        if (!passes(airport)) return;
+        const i = index.get(airport)!;
+        const score = tier + importance[i];
+        const known = best.get(i);
+        if (!known || known.score < score) best.set(i, { airport, score, matchType });
+    };
+
+    for (const [name, codes] of localCityCodes()) {
+        if (!name.startsWith(q)) continue;
+        for (const code of codes) {
+            for (const airport of airportsOfCity(code)) {
+                add(airport, name === q ? MATCH_SCORES.city : 7000, 'city');
+            }
+        }
+    }
+
+    const keys = getSearchKeys();
+    for (const [code, names] of localAirportNames()) {
+        const airport = airportWithLocalNames(code);
+        if (!airport) continue;
+        if (names.some(name => name.startsWith(q))) {
+            add(airport, 6500, 'name');
+        } else {
+            // Every word must appear, in the local or the Latin names ("東京 Haneda").
+            const key = keys[index.get(airport)!];
+            const text = [...names, key.name, key.city].join('\n');
+            if (words.every(word => text.includes(word))) add(airport, 4000, 'name');
+        }
+    }
+
+    return [...best].sort(([a, x], [b, y]) => y.score - x.score || a - b).map(([, entry]) => entry);
+}
+
+/**
+ * With fewer rows than this left by the country and type filters, scoring them all is
+ * cheaper than looking up candidates in the whole dataset.
+ * @private
+ */
+const MAX_ROWS_TO_SCAN = 1000;
+
+/**
+ * The rows left by the country and type filters if there are few of them, else null.
+ * @private
+ */
+function filteredRows(countryCode: string | undefined, types: Set<string> | null): number[] | null {
+    const lists: Airport[][] = [];
+    if (countryCode) lists.push(getCountryIndex().get(countryCode) ?? []);
+    if (types) lists.push([...types].flatMap(type => getTypeIndex().get(type) ?? []));
+    if (lists.length === 0) return null;
+    const smallest = lists.reduce((a, b) => (b.length < a.length ? b : a));
+    if (smallest.length > MAX_ROWS_TO_SCAN) return null;
+    const index = getAirportIndex();
+    return smallest.map(airport => index.get(airport)!);
+}
+
 /**
  * Internal ranked search returning references (no copies).
  * @private
@@ -1305,6 +1689,17 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
     const limit = options.limit ?? 10;
     const allowFuzzy = options.fuzzy !== false;
     const typeFilter = options.types && options.types.length > 0 ? new Set(options.types.map(t => t.trim().toLowerCase())) : null;
+
+    const passes = (airport: Airport): boolean =>
+        !(options.scheduledOnly && !hasScheduledService(airport)) &&
+        !(typeFilter && !typeFilter.has((airport.type || '').toLowerCase())) &&
+        !(options.country_code && airport.country_code !== options.country_code);
+
+    if (hasLocalScript(query)) {
+        const local = _searchLocalNames(query, passes);
+        if (local.length > 0) return local.slice(0, limit);
+        // Otherwise use the Latin part of a mixed query ("ท่าอากาศยาน Phuket"), if any.
+    }
 
     const q = normalizeText(query);
     if (q.length < 2) return [];
@@ -1316,10 +1711,6 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
     const keys = getSearchKeys();
     const scores = getImportanceScores();
     const scored: Array<{ airport: Airport; score: number; matchType: SearchMatchType; i: number }> = [];
-    const passes = (airport: Airport): boolean =>
-        !(options.scheduledOnly && !hasScheduledService(airport)) &&
-        !(typeFilter && !typeFilter.has((airport.type || '').toLowerCase())) &&
-        !(options.country_code && airport.country_code !== options.country_code);
     const matchedCityCodes = new Set<string>(cityAliases(q));
 
     // Multi-word typos ("john f kenedy"): every query word must match some name word,
@@ -1376,9 +1767,9 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
         return best;
     };
 
-    for (let i = 0; i < data.length; i++) {
+    const scoreRow = (i: number, allowFuzzy: boolean): void => {
         const airport = data[i];
-        if (!passes(airport)) continue;
+        if (!passes(airport)) return;
 
         const key = keys[i];
         let score = -1;
@@ -1425,8 +1816,25 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
             }
         }
 
-        if (score < 0) continue;
+        if (score < 0) return;
         scored.push({ airport, score: score + scores[i], matchType, i });
+    };
+
+    const fewRows = filteredRows(options.country_code, typeFilter);
+    if (fewRows) {
+        for (const i of fewRows) scoreRow(i, allowFuzzy);
+    } else {
+        const exact = getSearchIndex().exactCandidates(q, qTokens, upper);
+        // Rows that share the query as their city code match on nothing else.
+        for (const airport of getCityCodeIndex().get(upper) ?? []) exact.add(getAirportIndex().get(airport)!);
+        for (const i of exact) scoreRow(i, false);
+        // Every typo match ranks below every other match, so it only matters if there is room.
+        if (allowFuzzy && maxEdits > 0 && scored.length < limit) {
+            const matched = new Set(scored.map(entry => entry.i));
+            for (const i of getSearchIndex().typoCandidates(q, qTokens, maxEdits)) {
+                if (!matched.has(i)) scoreRow(i, true);
+            }
+        }
     }
 
     // Metro expansion: an exact city match ("new york") also pulls in the other airports of
@@ -1465,6 +1873,8 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
  * city prefix > name prefix > name word prefix > substring > typo-tolerant match.
  * Within each tier, large airports with scheduled service rank first.
  * Matching is case- and accent-insensitive ("zurich" finds "Zürich").
+ * Names in other scripts work for major cities ("東京", "Москва") and for several hundred
+ * airports ("羽田空港"), without typo tolerance.
  *
  * @param query - Search text (2-100 characters): a code, a city, or part of a name.
  * @param options - Optional limit and filters.
@@ -1484,38 +1894,35 @@ function _search(query: string, options: SearchOptions = {}): Array<{ airport: A
  */
 export async function search(query: string = '', options: SearchOptions = {}): Promise<AirportSearchResult[]> {
     if (typeof query !== 'string') {
-        throw new Error("Search query must be a string.");
+        throw new ValidationError("Search query must be a string.");
     }
     if (query.length > 100) {
-        throw new Error("Search query must not exceed 100 characters.");
+        throw new ValidationError("Search query must not exceed 100 characters.");
     }
-    const normalizedQuery = normalizeText(query);
-    if (normalizedQuery.length < 2) {
-        throw new Error("Search query must contain at least 2 Latin letters or digits.");
-    }
+    assertSearchable(query);
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-        throw new Error("Invalid options. Provide an object with optional limit, scheduledOnly, types, country_code, and fuzzy fields.");
+        throw new ValidationError("Invalid options. Provide an object with optional limit, scheduledOnly, types, country_code, and fuzzy fields.");
     }
     const limit = options.limit ?? 10;
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100) {
-        throw new Error("Invalid limit. Must be an integer between 1 and 100.");
+        throw new ValidationError("Invalid limit. Must be an integer between 1 and 100.");
     }
     if (options.scheduledOnly !== undefined && typeof options.scheduledOnly !== 'boolean') {
-        throw new Error("Invalid scheduledOnly. Expected a boolean.");
+        throw new ValidationError("Invalid scheduledOnly. Expected a boolean.");
     }
     if (options.fuzzy !== undefined && typeof options.fuzzy !== 'boolean') {
-        throw new Error("Invalid fuzzy. Expected a boolean.");
+        throw new ValidationError("Invalid fuzzy. Expected a boolean.");
     }
     if (options.types !== undefined) {
         if (!Array.isArray(options.types) || options.types.length === 0 || options.types.some(type => typeof type !== 'string' || type.trim() === '')) {
-            throw new Error("Invalid types. Expected a non-empty array of airport type strings.");
+            throw new ValidationError("Invalid types. Expected a non-empty array of airport type strings.");
         }
     }
     let countryCode: string | undefined;
     if (options.country_code !== undefined) {
         const trimmed = typeof options.country_code === 'string' ? options.country_code.trim() : '';
         if (!/^[A-Za-z]{2}$/.test(trimmed)) {
-            throw new Error("Invalid country_code. Expected a 2-letter country code, e.g. 'GB'.");
+            throw new ValidationError("Invalid country_code. Expected a 2-letter country code, e.g. 'GB'.");
         }
         countryCode = trimmed.toUpperCase();
     }
@@ -1529,7 +1936,8 @@ export async function search(query: string = '', options: SearchOptions = {}): P
 /**
  * Finds airports serving a city. Case- and accent-insensitive exact match on the city name,
  * ordered with major scheduled-service airports first. Common former and alternative names
- * are recognized ("Bombay", "Bangalore", "Peking", "Athens", "Roma").
+ * are recognized ("Bombay", "Bangalore", "Peking", "Athens", "Roma"), as are the names of
+ * major cities in other scripts ("東京", "Москва", "دبي").
  *
  * Note that some airports list the municipality they sit in rather than the metro area they
  * serve (e.g., EWR is "Newark"). Use {@link getAirportsByCityCode} for metro-area lookups.
@@ -1545,13 +1953,14 @@ export async function search(query: string = '', options: SearchOptions = {}): P
  * ```
  */
 export async function getAirportsByCity(city: string = ''): Promise<Airport[]> {
-    if (typeof city !== 'string' || normalizeText(city).length === 0) {
-        throw new Error("City must be a non-empty string.");
+    if (typeof city !== 'string' || city.length > 100 || (normalizeText(city).length === 0 && !hasLocalScript(city))) {
+        throw new ValidationError("City must be a non-empty string of at most 100 characters.");
     }
     const key = normalizeText(city);
     const results = new Set(getCityIndex().get(key) || []);
-    for (const code of cityAliases(key)) {
-        for (const airport of getCityCodeIndex().get(code) || []) results.add(airport);
+    const localCodes = hasLocalScript(city) ? localCityCodes().get(normalizeLocal(city)) ?? [] : [];
+    for (const code of [...cityAliases(key), ...localCodes]) {
+        for (const airport of airportsOfCity(code)) results.add(airport);
     }
     return copyAirports(sortByImportance([...results]));
 }
@@ -1582,7 +1991,14 @@ export async function getAirportsByCityCode(cityCode: string = ''): Promise<Airp
 // Time Zone & Local Time
 // ============================================================================
 
-const partsFormatterCache = new Map<string, Intl.DateTimeFormat>();
+/** The dataset has about 400 zones, so a world clock over all of them still fits. */
+const MAX_CACHED_ZONES = 512;
+/** Zone and year pairs; each entry is only a few numbers. */
+const MAX_CACHED_YEARS = 1024;
+/** Combinations of zone, locale and options. Kept small, since each formatter is large. */
+const MAX_CACHED_FORMATS = 128;
+
+const partsFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_ZONES);
 
 /**
  * Converts a DateInput to a valid Date.
@@ -1590,14 +2006,14 @@ const partsFormatterCache = new Map<string, Intl.DateTimeFormat>();
  */
 function toDate(input: DateInput | null | undefined): Date {
     if (input === null) {
-        throw new Error("Invalid date. Provide a Date, epoch milliseconds, or an ISO 8601 string (null is not a date).");
+        throw new ValidationError("Invalid date. Provide a Date, epoch milliseconds, or an ISO 8601 string (null is not a date).");
     }
     const date = input === undefined ? new Date() : input instanceof Date ? new Date(input.getTime()) : new Date(input);
     if (isNaN(date.getTime())) {
-        throw new Error("Invalid date. Provide a Date, epoch milliseconds, or an ISO 8601 string.");
+        throw new ValidationError("Invalid date. Provide a Date, epoch milliseconds, or an ISO 8601 string.");
     }
     if (date.getUTCFullYear() < 1) {
-        throw new Error("Invalid date. Dates before year 1 are not supported.");
+        throw new ValidationError("Invalid date. Dates before year 1 are not supported.");
     }
     return date;
 }
@@ -1608,16 +2024,12 @@ function toDate(input: DateInput | null | undefined): Date {
  * @private
  */
 function zonedParts(timeZone: string, date: Date) {
-    let fmt = partsFormatterCache.get(timeZone);
-    if (!fmt) {
-        fmt = new Intl.DateTimeFormat('en-US', {
-            timeZone,
-            hourCycle: 'h23',
-            year: 'numeric', month: '2-digit', day: '2-digit',
-            hour: '2-digit', minute: '2-digit', second: '2-digit',
-        });
-        partsFormatterCache.set(timeZone, fmt);
-    }
+    const fmt = partsFormatterCache.getOrCreate(timeZone, () => new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }));
     const p: Record<string, number> = {};
     let era = '';
     for (const part of fmt.formatToParts(date)) {
@@ -1635,20 +2047,24 @@ function zonedParts(timeZone: string, date: Date) {
     return { year, month: p.month, day: p.day, hour, minute: p.minute, second: p.second, offsetMinutes };
 }
 
+const yearOffsetsCache = new BoundedCache<[number, number]>(MAX_CACHED_YEARS);
+const constantYearOffsetCache = new BoundedCache<number | null>(MAX_CACHED_YEARS);
+
 /**
- * UTC offsets (minutes) on 1 January and 1 July of a year.
+ * UTC offsets (minutes) on 15 January and 15 July of a year.
+ * Mid-month avoids New Year's Day midnight transitions (e.g. Africa/Sao_Tome on 2018-01-01T01:00Z).
  * @private
  */
 function yearOffsets(timeZone: string, year: number): [number, number] {
     const at = (month: number) => {
         const d = new Date(0);
-        d.setUTCFullYear(year, month, 1);
+        d.setUTCFullYear(year, month, 15);
         return zonedParts(timeZone, d).offsetMinutes;
     };
-    return [at(0), at(6)];
+    return yearOffsetsCache.getOrCreate(`${timeZone} ${year}`, () => [at(0), at(6)]);
 }
 
-const longNameFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const longNameFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_ZONES);
 
 /**
  * Whether the zone's long name at an instant marks summer time ("Eastern European
@@ -1656,13 +2072,59 @@ const longNameFormatterCache = new Map<string, Intl.DateTimeFormat>();
  * @private
  */
 function hasDaylightName(timeZone: string, instant: Date): boolean {
-    let fmt = longNameFormatterCache.get(timeZone);
-    if (!fmt) {
-        fmt = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'long' });
-        longNameFormatterCache.set(timeZone, fmt);
-    }
+    const fmt = longNameFormatterCache.getOrCreate(timeZone, () => new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'long' }));
     const name = fmt.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value ?? '';
     return /Daylight|Summer/i.test(name);
+}
+
+/**
+ * If a zone keeps a single offset throughout `year` (sampled on 1 Jan 12:00Z, the 1st and
+ * 15th of each month, and 31 Dec 12:00Z), returns that offset in minutes; otherwise null.
+ * @private
+ */
+function constantYearOffset(timeZone: string, year: number): number | null {
+    return constantYearOffsetCache.getOrCreate(`${timeZone} ${year}`, () => sampleConstantYearOffset(timeZone, year));
+}
+
+/** @private */
+function sampleConstantYearOffset(timeZone: string, year: number): number | null {
+    const jan1 = new Date(0);
+    jan1.setUTCFullYear(year, 0, 1);
+    jan1.setUTCHours(12);
+    const first = zonedParts(timeZone, jan1).offsetMinutes;
+    for (let month = 0; month < 12; month++) {
+        for (const day of [1, 15]) {
+            if (month === 0 && day === 1) continue;
+            const d = new Date(0);
+            d.setUTCFullYear(year, month, day);
+            if (zonedParts(timeZone, d).offsetMinutes !== first) return null;
+        }
+    }
+    const dec31 = new Date(0);
+    dec31.setUTCFullYear(year, 11, 31);
+    dec31.setUTCHours(12);
+    return zonedParts(timeZone, dec31).offsetMinutes === first ? first : null;
+}
+
+/**
+ * Whether a zone keeps `offset` from 1 January (12:00Z) of `year` up to `instant`.
+ * @private
+ */
+function holdsSinceStartOfYear(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    const jan1 = new Date(0);
+    jan1.setUTCFullYear(year, 0, 1);
+    jan1.setUTCHours(12);
+    if (jan1.getTime() < instant.getTime() && zonedParts(timeZone, jan1).offsetMinutes !== offset) return false;
+    for (let month = 0; month < 12; month++) {
+        for (const day of [1, 15]) {
+            if (month === 0 && day === 1) continue;
+            const d = new Date(0);
+            d.setUTCFullYear(year, month, day);
+            if (d.getTime() >= instant.getTime()) return true;
+            if (zonedParts(timeZone, d).offsetMinutes !== offset) return false;
+        }
+    }
+    return true;
 }
 
 /**
@@ -1683,28 +2145,35 @@ function holdsUntilNextYear(timeZone: string, instant: Date, year: number, offse
 }
 
 /**
- * Whether an instant is shifted from its zone's standard offset.
+ * Whether an instant is shifted from its zone's standard offset at that moment.
  *
- * The standard offset is the lower of the January/July offsets, which works in both
- * hemispheres and counts a temporary backward shift (Morocco's Ramadan change, a
- * negative DST) as DST.
- *
- * A permanent change of the standard offset is not DST. When the new offset holds from
- * the instant through all of the next year: a backward change is the new standard (Moscow, October 2014;
- * Morocco, October 2026); a forward one asks the zone's name, which tells a DST period
- * later made permanent (Turkey, summer 2016) from a new standard (Turkey after
- * September 2016, Moscow 2011). Same rule as airport-data-python.
+ * The Intl API does not expose a zone's base/standard offset, so this combines:
+ * 1. Explicit daylight/summer zone names (e.g. Grand Turk after switching to EDT in 2018),
+ *    unless the offset never changes that year: Intl names some permanent offsets that way
+ *    (Punta Arenas has been "Chile Summer Time" all year since 2017).
+ * 2. The lower of the mid-January and mid-July offsets as the year's baseline standard,
+ *    which handles both hemispheres and negative DST such as Morocco's Ramadan shift.
+ * 3. Standard-offset continuity across year boundaries: an offset carried continuously
+ *    from a constant previous year is the old standard (Almaty Jan–Feb 2024, Juba Jan 2021,
+ *    Grand Turk Jan–Mar 2018, Moscow Oct 2014); a new offset held through the rest of the
+ *    year is the new standard when backward and matching next year's baseline (Grand Turk
+ *    Nov 2018, Moscow Oct 2014, Morocco Oct 2026) or forward and matching next year's January and July
+ *    (Moscow 2011, Turkey after Sep 2016).
  * @private
  */
 function isDaylightSaving(timeZone: string, instant: Date, year: number, offset: number): boolean {
+    if (hasDaylightName(timeZone, instant) && constantYearOffset(timeZone, year) === null) return true;
     const [jan, jul] = yearOffsets(timeZone, year);
     const standard = Math.min(jan, jul);
     if (offset === standard) return false;
-    if (year < 9999) {
+    if (year > 1 && constantYearOffset(timeZone, year - 1) === offset && holdsSinceStartOfYear(timeZone, instant, year, offset)) {
+        return false;
+    }
+    if (year < 9999 && holdsUntilNextYear(timeZone, instant, year, offset)) {
         const [nextJan, nextJul] = yearOffsets(timeZone, year + 1);
-        if (nextJan === offset && nextJul === offset && holdsUntilNextYear(timeZone, instant, year, offset)) {
-            return offset > standard && hasDaylightName(timeZone, instant);
-        }
+        const nextStandard = Math.min(nextJan, nextJul);
+        if (offset < standard && nextStandard === offset) return false;
+        if (offset > standard && nextJan === offset && nextJul === offset) return false;
     }
     return true;
 }
@@ -1717,6 +2186,22 @@ function formatOffset(minutes: number): string {
     const sign = minutes < 0 ? '-' : '+';
     const abs = Math.abs(minutes);
     return `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
+const localeFormatterCache = new BoundedCache<Intl.DateTimeFormat>(MAX_CACHED_FORMATS);
+
+/**
+ * A formatter for these options, cached when the locale and every option are plain values.
+ * Objects such as `Intl.Locale`, and NaN or Infinity, which JSON turns into null, have no
+ * reliable cache key, so they get a new formatter.
+ * @private
+ */
+function localeFormatter(locale: string | string[], options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+    const create = () => new Intl.DateTimeFormat(locale, options);
+    const locales = Array.isArray(locale) ? locale : [locale];
+    const cacheable = locales.every(l => typeof l === 'string')
+        && Object.values(options).every(v => v === undefined || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v));
+    return cacheable ? localeFormatterCache.getOrCreate(JSON.stringify([locale, options]), create) : create();
 }
 
 /**
@@ -1737,6 +2222,7 @@ function _getTimeZone(code: string): string | null {
  * @param code - IATA or ICAO code.
  * @param date - The instant to evaluate (default: now).
  * @returns Offset in hours (e.g., -5, 5.5), or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -1748,7 +2234,7 @@ function _getTimeZone(code: string): string | null {
  */
 export async function getUtcOffset(code: string, date?: DateInput): Promise<number | null> {
     const timeZone = _getTimeZone(code);
-    if (!timeZone) return null;
+    if (!timeZone) return unknownAirport('getUtcOffset', [code]);
     return zonedParts(timeZone, toDate(date)).offsetMinutes / 60;
 }
 
@@ -1758,6 +2244,7 @@ export async function getUtcOffset(code: string, date?: DateInput): Promise<numb
  * @param code - IATA or ICAO code.
  * @param date - The instant to convert (default: now).
  * @returns Local time details, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -1769,8 +2256,12 @@ export async function getUtcOffset(code: string, date?: DateInput): Promise<numb
  */
 export async function getLocalTime(code: string, date?: DateInput): Promise<AirportLocalTime | null> {
     const timeZone = _getTimeZone(code);
-    if (!timeZone) return null;
-    const instant = toDate(date);
+    if (!timeZone) return unknownAirport('getLocalTime', [code]);
+    return _localTime(timeZone, toDate(date));
+}
+
+/** @private */
+function _localTime(timeZone: string, instant: Date): AirportLocalTime {
     const p = zonedParts(timeZone, instant);
 
     const isDst = isDaylightSaving(timeZone, instant, p.year, p.offsetMinutes);
@@ -1792,6 +2283,41 @@ export async function getLocalTime(code: string, date?: DateInput): Promise<Airp
 }
 
 /**
+ * Shows one instant in the local time of two airports, with the difference between them.
+ *
+ * `date` is an instant, as in {@link getLocalTime}, not a wall-clock time at the first
+ * airport. In strings, include `Z` or an offset: `"2026-07-01T09:00:00-04:00"` is 9:00 at
+ * JFK in summer. Without one, JavaScript reads the string in the machine's own time zone.
+ *
+ * @param fromCode - IATA or ICAO code of the first airport.
+ * @param toCode - IATA or ICAO code of the second airport.
+ * @param date - The instant to convert (default: now).
+ * @returns Local time at both airports, or null if either is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
+ * @throws If the date is invalid.
+ *
+ * @example
+ * ```typescript
+ * const t = await convertAirportTime('JFK', 'LHR', '2026-07-01T09:00:00-04:00');
+ * console.log(t?.from.time);        // "09:00:00"
+ * console.log(t?.to.time);          // "14:00:00"
+ * console.log(t?.differenceHours);  // 5
+ * ```
+ */
+export async function convertAirportTime(fromCode: string, toCode: string, date?: DateInput): Promise<AirportTimeConversion | null> {
+    // Resolved once, so both sides describe the same instant when `date` is omitted.
+    const instant = toDate(date);
+    const fromZone = _getTimeZone(fromCode);
+    const toZone = _getTimeZone(toCode);
+    if (!fromZone || !toZone) {
+        return unknownAirport('convertAirportTime', missingCodes([fromCode, fromZone], [toCode, toZone]));
+    }
+    const from = _localTime(fromZone, instant);
+    const to = _localTime(toZone, instant);
+    return { from, to, differenceHours: to.utcOffset - from.utcOffset };
+}
+
+/**
  * Formats an instant in an airport's local time using `Intl.DateTimeFormat`.
  *
  * @param code - IATA or ICAO code.
@@ -1799,6 +2325,7 @@ export async function getLocalTime(code: string, date?: DateInput): Promise<Airp
  *   Intl.DateTimeFormat options. Defaults to `{ dateStyle: 'medium', timeStyle: 'short' }`
  *   when no date/time fields are given.
  * @returns The formatted string, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  * @throws If the date is invalid.
  *
  * @example
@@ -1811,9 +2338,9 @@ export async function getLocalTime(code: string, date?: DateInput): Promise<Airp
  */
 export async function formatAirportTime(code: string, options: FormatAirportTimeOptions = {}): Promise<string | null> {
     const timeZone = _getTimeZone(code);
-    if (!timeZone) return null;
+    if (!timeZone) return unknownAirport('formatAirportTime', [code]);
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-        throw new Error("Invalid options. Provide an object with optional date, locale, and Intl.DateTimeFormat fields.");
+        throw new ValidationError("Invalid options. Provide an object with optional date, locale, and Intl.DateTimeFormat fields.");
     }
     const { date, locale = 'en-US', ...intlOptions } = options;
     const hasFields = ['dateStyle', 'timeStyle', 'year', 'month', 'day', 'weekday', 'hour', 'minute', 'second', 'era', 'timeZoneName', 'dayPeriod', 'fractionalSecondDigits']
@@ -1823,10 +2350,10 @@ export async function formatAirportTime(code: string, options: FormatAirportTime
         : { dateStyle: 'medium', timeStyle: 'short', ...intlOptions, timeZone };
     const instant = toDate(date);
     try {
-        return new Intl.DateTimeFormat(locale, formatOptions).format(instant);
+        return localeFormatter(locale, formatOptions).format(instant);
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        throw new Error(`Invalid date/time format options for locale "${locale}": ${message}`);
+        throw new ValidationError(`Invalid date/time format options for locale "${locale}": ${message}`);
     }
 }
 
@@ -1868,7 +2395,7 @@ export async function findAirports(filters: AirportFilters = {}): Promise<Airpor
  * ```
  */
 export async function getAirportsByTimezone(timezone: string = ''): Promise<Airport[]> {
-    if (typeof timezone !== 'string' || timezone.trim() === '') throw new Error("Timezone cannot be empty.");
+    if (typeof timezone !== 'string' || timezone.trim() === '') throw new ValidationError("Timezone cannot be empty.");
     const index = getTimezoneIndex();
     const results = index.get(currentTimeZoneName(timezone.trim())) || [];
     return copyAirports(results);
@@ -1879,6 +2406,7 @@ export async function getAirportsByTimezone(timezone: string = ''): Promise<Airp
  *
  * @param code - The IATA or ICAO code of the airport.
  * @returns An object of links, or null if the airport is not found.
+ *   In v5 an unknown airport throws; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -1889,7 +2417,7 @@ export async function getAirportsByTimezone(timezone: string = ''): Promise<Airp
 export async function getAirportLinks(code: string): Promise<AirportLinks | null> {
     const airport = _getAirportByCodeDirect(code);
     if (!airport) {
-        return null;
+        return unknownAirport('getAirportLinks', [code]);
     }
     return {
         website: airport.website,
@@ -1927,7 +2455,7 @@ export async function getAirportStatsByCountry(countryCode: string = ''): Promis
     const airports = index.get(code) || [];
 
     if (airports.length === 0) {
-        throw new Error(`No airports found for Country Code: ${code}`);
+        throw new AirportNotFoundError(`No airports found for Country Code: ${code}`, [code]);
     }
 
     const timezonesSet = new Set<string>();
@@ -1997,7 +2525,7 @@ export async function getAirportStatsByContinent(continentCode: string = ''): Pr
     const airports = index.get(code) || [];
 
     if (airports.length === 0) {
-        throw new Error(`No airports found for Continent Code: ${code}`);
+        throw new AirportNotFoundError(`No airports found for Continent Code: ${code}`, [code]);
     }
 
     const timezonesSet = new Set<string>();
@@ -2057,6 +2585,7 @@ export async function getAirportStatsByContinent(continentCode: string = ''): Pr
  * @param sortBy - Sort criteria: 'runway' or 'elevation' (default: 'runway').
  * @returns Array of airports sorted by the specified criteria (descending).
  * @throws If the continent code format is invalid.
+ *   In v5 this returns `[]` when nothing matches; see {@link setFutureFlags}.
  *
  * @example
  * ```typescript
@@ -2068,16 +2597,16 @@ export async function getLargestAirportsByContinent(continentCode: string = '', 
     const code = normalizeCode(continentCode);
     validateRegex(code, /^[A-Z]{2}$/, "Invalid Continent Code format. Please provide a 2-letter code, e.g., 'AS'.");
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
-        throw new Error("Invalid limit. Must be an integer between 1 and 1000.");
+        throw new ValidationError("Invalid limit. Must be an integer between 1 and 1000.");
     }
     if (sortBy !== 'runway' && sortBy !== 'elevation') {
-        throw new Error("Invalid sortBy value. Must be 'runway' or 'elevation'.");
+        throw new ValidationError("Invalid sortBy value. Must be 'runway' or 'elevation'.");
     }
     const index = getContinentIndex();
     const airports = index.get(code) || [];
 
     if (airports.length === 0) {
-        throw new Error(`No airports found for Continent Code: ${code}`);
+        return noMatches('getLargestAirportsByContinent', new AirportNotFoundError(`No airports found for Continent Code: ${code}`, [code]));
     }
 
     const cacheKey = `${code}:${sortBy}`;
@@ -2117,10 +2646,10 @@ export async function getLargestAirportsByContinent(continentCode: string = '', 
  */
 export async function getMultipleAirports(codes: string[] = []): Promise<(Airport | null)[]> {
     if (!Array.isArray(codes)) {
-        throw new Error("Codes must be an array of IATA or ICAO codes.");
+        throw new ValidationError("Codes must be an array of IATA or ICAO codes.");
     }
     if (codes.length > 500) {
-        throw new Error("Too many codes requested. Maximum allowed is 500.");
+        throw new ValidationError("Too many codes requested. Maximum allowed is 500.");
     }
 
     return codes.map(code => {
@@ -2146,17 +2675,17 @@ export async function getMultipleAirports(codes: string[] = []): Promise<(Airpor
  */
 export async function calculateDistanceMatrix(codes: string[] = []): Promise<DistanceMatrix> {
     if (!Array.isArray(codes) || codes.length < 2) {
-        throw new Error("Codes must be an array with at least 2 airport codes.");
+        throw new ValidationError("Codes must be an array with at least 2 airport codes.");
     }
     if (codes.length > 100) {
-        throw new Error("Too many codes for distance matrix. Maximum allowed is 100 (produces 10,000 calculations).");
+        throw new ValidationError("Too many codes for distance matrix. Maximum allowed is 100 (produces 10,000 calculations).");
     }
 
     const airports = codes.map(code => _getAirportByCodeDirect(code));
 
     const invalidCodes = codes.filter((code, index) => airports[index] === null);
     if (invalidCodes.length > 0) {
-        throw new Error(`Invalid or not found airport codes: ${invalidCodes.join(', ')}`);
+        throw new AirportNotFoundError(`Invalid or not found airport codes: ${invalidCodes.join(', ')}`, invalidCodes);
     }
 
     const coords = airports.map(airport => ({
@@ -2211,16 +2740,18 @@ export async function calculateDistanceMatrix(codes: string[] = []): Promise<Dis
  */
 export async function findNearestAirport(lat: number, lon: number, filters: AirportFilters = {}): Promise<AirportWithDistance | null> {
     if (typeof lat !== 'number' || !isFinite(lat) || lat < -90 || lat > 90) {
-        throw new Error("Invalid latitude. Must be a finite number between -90 and 90.");
+        throw new ValidationError("Invalid latitude. Must be a finite number between -90 and 90.");
     }
     if (typeof lon !== 'number' || !isFinite(lon) || lon < -180 || lon > 180) {
-        throw new Error("Invalid longitude. Must be a finite number between -180 and 180.");
+        throw new ValidationError("Invalid longitude. Must be a finite number between -180 and 180.");
     }
+
+    assertFilterObject(filters);
 
     let nearest: AirportWithDistance | null = null;
     let minDistance = Infinity;
 
-    if (Object.keys(filters).length > 0) {
+    if (hasActiveFilters(filters)) {
         const airports = _findAirportsInternal(filters);
 
         airports.forEach(airport => {
@@ -2235,20 +2766,160 @@ export async function findNearestAirport(lat: number, lon: number, filters: Airp
         });
     } else {
         const data = getData();
-        const geo = getGeoData();
+        const geo = getGeoByLatitude();
 
-        for (let i = 0; i < geo.length; i++) {
-            const g = geo[i];
+        let low = 0;
+        let high = geo.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (geo[mid].lat < lat) low = mid + 1;
+            else high = mid;
+        }
+
+        let below = low - 1;
+        let above = low;
+        let nearestIndex = Infinity;
+
+        while (below >= 0 || above < geo.length) {
+            const belowDelta = below >= 0 ? lat - geo[below].lat : Infinity;
+            const aboveDelta = above < geo.length ? geo[above].lat - lat : Infinity;
+            const delta = Math.min(belowDelta, aboveDelta);
+            // No point beyond this latitude band can be closer than the current best.
+            if (delta * EARTH_RADIUS_KM * DEG_TO_RAD > minDistance + 1e-9) break;
+
+            const g = belowDelta <= aboveDelta ? geo[below--] : geo[above++];
             const distance = haversineDistance(lat, lon, g.lat, g.lon);
 
-            if (distance < minDistance) {
+            if (distance < minDistance || (distance === minDistance && g.index < nearestIndex)) {
                 minDistance = distance;
+                nearestIndex = g.index;
                 nearest = { ...data[g.index], distance: Math.round(distance * 100) / 100 };
             }
         }
     }
 
     return nearest;
+}
+
+interface AirportMatch {
+    airport: Airport;
+    rawDistance: number;
+    order: number;
+}
+
+/**
+ * All airports within `radiusKm` of a point, unsorted, using the latitude-sorted index.
+ * @private
+ */
+function _airportsWithin(lat: number, lon: number, radiusKm: number): AirportMatch[] {
+    const data = getData();
+    const geo = getGeoByLatitude();
+    const matches: AirportMatch[] = [];
+    const latDelta = radiusKm / 111;
+    const cosLat = Math.cos(toRad(lat));
+    const sinLatDelta = Math.sin(toRad(latDelta));
+    const checkLon = latDelta < 90 && sinLatDelta < cosLat;
+    const lonDelta = checkLon ? Math.asin(sinLatDelta / cosLat) * 180 / Math.PI : 360;
+    const minLat = lat - latDelta;
+    const maxLat = lat + latDelta;
+
+    let low = 0;
+    let high = geo.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (geo[mid].lat < minLat) low = mid + 1;
+        else high = mid;
+    }
+    for (let i = low; i < geo.length; i++) {
+        const g = geo[i];
+        if (g.lat > maxLat) break;
+        if (checkLon && Math.abs(((g.lon - lon + 540) % 360) - 180) > lonDelta) continue;
+        const rawDistance = haversineDistance(lat, lon, g.lat, g.lon);
+        if (rawDistance <= radiusKm) matches.push({ airport: data[g.index], rawDistance, order: g.index });
+    }
+    return matches;
+}
+
+/**
+ * Options for {@link findNearestAirports}, combining optional radius, limit, and airport filters.
+ */
+export interface FindNearestAirportsOptions extends AirportFilters {
+    /** Optional maximum distance from `(lat, lon)` in kilometers. */
+    radiusKm?: number;
+    /** Maximum number of results to return, nearest first. Defaults to `10` when `radiusKm` is omitted, or all matches within `radiusKm` when specified. */
+    limit?: number;
+}
+
+/**
+ * Finds the nearest airports to a geographic point, combining optional search radius,
+ * result limit, and airport filters (AND logic).
+ *
+ * @param lat - Latitude in decimal degrees (-90 to 90).
+ * @param lon - Longitude in decimal degrees (-180 to 180).
+ * @param options - Optional `radiusKm`, `limit`, and any {@link AirportFilters} criteria.
+ * @returns Matching airports sorted nearest-first, each with `distance` in kilometers.
+ * @throws If coordinates, options, radius, limit, or filter keys are invalid.
+ *
+ * @example
+ * ```typescript
+ * // 5 closest large airports within 150 km of central London
+ * const airports = await findNearestAirports(51.5074, -0.1278, {
+ *     radiusKm: 150,
+ *     limit: 5,
+ *     type: 'large_airport',
+ * });
+ * ```
+ */
+export async function findNearestAirports(
+    lat: number,
+    lon: number,
+    options: FindNearestAirportsOptions = {},
+): Promise<AirportWithDistance[]> {
+    if (typeof lat !== 'number' || !isFinite(lat) || lat < -90 || lat > 90) {
+        throw new ValidationError("Invalid latitude. Must be a finite number between -90 and 90.");
+    }
+    if (typeof lon !== 'number' || !isFinite(lon) || lon < -180 || lon > 180) {
+        throw new ValidationError("Invalid longitude. Must be a finite number between -180 and 180.");
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+        throw new ValidationError("Invalid options. Provide an object with optional radiusKm, limit, and airport filters.");
+    }
+    const { radiusKm, limit, ...filters } = options;
+    if (radiusKm !== undefined && (typeof radiusKm !== 'number' || !isFinite(radiusKm) || radiusKm <= 0)) {
+        throw new ValidationError("Invalid radiusKm. Must be a positive finite number in kilometers.");
+    }
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+        throw new ValidationError("Invalid limit. Must be a positive integer.");
+    }
+    assertFilterObject(filters);
+
+    const maxResults = limit ?? (radiusKm !== undefined ? Infinity : 10);
+    let matches: AirportMatch[] = [];
+
+    if (hasActiveFilters(filters)) {
+        const filtered = _findAirportsInternal(filters);
+        for (let i = 0; i < filtered.length; i++) {
+            const airport = filtered[i];
+            if (typeof airport.latitude !== 'number' || typeof airport.longitude !== 'number') continue;
+            const rawDistance = haversineDistance(lat, lon, airport.latitude, airport.longitude);
+            if (radiusKm !== undefined && rawDistance > radiusKm) continue;
+            matches.push({ airport, rawDistance, order: i });
+        }
+    } else if (radiusKm !== undefined) {
+        matches = _airportsWithin(lat, lon, radiusKm);
+    } else {
+        // Widen the search until it holds enough results; everything outside is farther away.
+        for (let radius = 250; ; radius *= 4) {
+            matches = _airportsWithin(lat, lon, radius);
+            if (matches.length >= maxResults || radius > Math.PI * EARTH_RADIUS_KM) break;
+        }
+    }
+
+    matches.sort((a, b) => a.rawDistance - b.rawDistance || a.order - b.order);
+    return matches.slice(0, maxResults).map(({ airport, rawDistance }) => ({
+        ...airport,
+        distance: Math.round(rawDistance * 100) / 100,
+    }));
 }
 
 // ============================================================================
@@ -2312,10 +2983,11 @@ export async function validateIcaoCode(code: string = ''): Promise<boolean> {
  * ```
  */
 export async function getAirportCount(filters: AirportFilters = {}): Promise<number> {
-    if (Object.keys(filters).length === 0) {
+    assertFilterObject(filters);
+    if (!hasActiveFilters(filters)) {
         return getData().length;
     }
-    return _findAirportsInternal(filters).length;
+    return _countAirports(filters);
 }
 
 /**
@@ -2334,7 +3006,87 @@ export async function getAirportCount(filters: AirportFilters = {}): Promise<num
 export async function isAirportOperational(code: string): Promise<boolean> {
     const airport = _getAirportByCodeDirect(code);
     if (!airport) {
-        throw new Error(`Airport not found for code: ${code}`);
+        throw new AirportNotFoundError(`Airport not found for code: ${code}`, [code]);
     }
     return hasScheduledService(airport);
+}
+
+/** Record counts included in {@link DatasetInfo}. */
+export interface DatasetCounts {
+    total: number;
+    withIata: number;
+    withIcao: number;
+    withFaaCode: number;
+    withCity: number;
+    withCityCode: number;
+    withElevation: number;
+    withRunwayLength: number;
+    withScheduledService: number;
+}
+
+/** Metadata describing the currently loaded airport dataset. */
+export interface DatasetInfo {
+    generatedAt: string;
+    sources: string[];
+    sha256: string;
+    schemaVersion: number;
+    tzDataVersion: string;
+    variant: 'full' | 'lite';
+    counts: DatasetCounts;
+}
+
+/**
+ * Returns metadata about the loaded dataset (generation timestamp, sources,
+ * SHA-256 content hash, schema/timezone versions, variant, and record counts)
+ * for debugging, caching, and reproducible bug reports.
+ *
+ * @example
+ * ```typescript
+ * const info = await getDatasetInfo();
+ * console.log(info.variant, info.counts.total, info.sha256);
+ * ```
+ */
+export async function getDatasetInfo(): Promise<DatasetInfo> {
+    const data = getData();
+    const meta = getPayloadMeta();
+
+    let withIata = 0;
+    let withIcao = 0;
+    let withFaaCode = 0;
+    let withCity = 0;
+    let withCityCode = 0;
+    let withElevation = 0;
+    let withRunwayLength = 0;
+    let withScheduledService = 0;
+
+    for (const airport of data) {
+        if (airport.iata) withIata++;
+        if (airport.icao) withIcao++;
+        if (airport.faa_code) withFaaCode++;
+        if (airport.city) withCity++;
+        if (airport.city_code) withCityCode++;
+        if (airport.elevation_ft !== null && airport.elevation_ft !== undefined) withElevation++;
+        if (airport.runway_length !== null && airport.runway_length !== undefined) withRunwayLength++;
+        if (hasScheduledService(airport)) withScheduledService++;
+    }
+
+    return {
+        generatedAt: meta?.generatedAt ?? '',
+        sources: meta?.sources ? [...meta.sources] : [],
+        sha256: meta?.sha256 ?? '',
+        schemaVersion: meta?.schemaVersion ?? 1,
+        tzDataVersion: meta?.tzDataVersion ?? 'unknown',
+        variant: meta?.variant === 'lite' ? 'lite' : 'full',
+        counts: {
+            total: data.length,
+            withIata,
+            withIcao,
+            withFaaCode,
+            withCity,
+            withCityCode,
+            withElevation,
+            withRunwayLength,
+            withScheduledService,
+        },
+    };
 }

@@ -21,8 +21,8 @@ export const MIN_PLAUSIBLE_ELEVATION_FT = -1_500;
 
 /**
  * Wrong in OurAirports as well, keyed by ICAO. The first three hold the runway length
- * (2,600 m, 2,400 m and 3,000 m in feet); CQW and HTT hold the elevation in metres; PZI
- * is simply off.
+ * (2,600 m, 2,400 m and 3,000 m in feet); CQW, HTT and Camooweal CML hold the elevation
+ * in metres; PZI is simply off.
  */
 export const ELEVATION_OVERRIDES: Record<string, { elevationFt: number; source: string }> = {
     ZGDY: { elevationFt: 712, source: 'https://en.wikipedia.org/wiki/Zhangjiajie_Hehua_International_Airport (217 m)' },
@@ -31,6 +31,7 @@ export const ELEVATION_OVERRIDES: Record<string, { elevationFt: number; source: 
     ZUWL: { elevationFt: 5730, source: 'https://en.wikipedia.org/wiki/Chongqing_Xiannüshan_Airport (1,746.5 m)' },
     ZLHX: { elevationFt: 9662, source: 'https://en.wikipedia.org/wiki/Huatugou_Airport (2,945 m)' },
     ZUZH: { elevationFt: 6483, source: "https://en.wikipedia.org/wiki/Panzhihua_Bao'anying_Airport (1,976 m)" },
+    YCMW: { elevationFt: 780, source: 'https://en.wikipedia.org/wiki/Camooweal_Airport (780 ft)' },
 };
 
 /** The OurAirports airports.csv columns this module reads. */

@@ -28,32 +28,60 @@
  * });
  * ```
  */
+export interface ToolProperty {
+    type: string;
+    description: string;
+    enum?: string[];
+    items?: {
+        type: string;
+        pattern?: string;
+        enum?: string[];
+    };
+    default?: unknown;
+    minimum?: number;
+    maximum?: number;
+    pattern?: string;
+    minLength?: number;
+    maxLength?: number;
+    minItems?: number;
+    maxItems?: number;
+}
 export interface ToolDefinition {
     name: string;
     description: string;
     parameters: {
         type: 'object';
-        properties: Record<string, {
-            type: string;
-            description: string;
-            enum?: string[];
-            items?: {
-                type: string;
-                pattern?: string;
-            };
-            default?: unknown;
-            minimum?: number;
-            maximum?: number;
-            pattern?: string;
-            minItems?: number;
-            maxItems?: number;
-        }>;
+        properties: Record<string, ToolProperty>;
         required: string[];
         additionalProperties?: false;
     };
 }
+export type ToolArgMapping = {
+    kind: 'arg';
+    key: string;
+    default?: unknown;
+} | {
+    kind: 'filters';
+} | {
+    kind: 'object';
+    keys: string[];
+} | {
+    kind: 'restObject';
+    exclude: string[];
+};
+export interface ToolDispatchSpec {
+    name: string;
+    args: readonly ToolArgMapping[];
+}
+/**
+ * Full set of filter keys accepted by findAirports, findNearestAirport and getAirportCount.
+ * Shared with `src/execute.ts` so runtime dispatch and schema metadata stay aligned.
+ */
+export declare const TOOL_FILTER_KEYS: readonly ['iata', 'icao', 'faa_code', 'time', 'utc', 'country_code', 'continent', 'airport', 'city', 'city_code', 'latitude', 'longitude', 'elevation_ft', 'type', 'scheduled_service', 'wikipedia', 'website', 'runway_length', 'flightradar24_url', 'radarbox_url', 'flightaware_url', 'has_scheduled_service', 'min_runway_ft'];
 /**
  * Tool definitions with `additionalProperties: false`, so frameworks can reject
  * arguments that are not part of the schema.
  */
 export declare const airportTools: ToolDefinition[];
+/** Dispatch metadata derived from the same source as `airportTools`. */
+export declare const toolDispatchSpecs: ReadonlyArray<ToolDispatchSpec>;
