@@ -36,8 +36,8 @@ import { continentFor, dominantContinents } from './continent';
 import { applyElevations, buildElevationIndex } from './elevation';
 import { applyRunwayLengths, createRunwayLookup, type RunwayLengthRow } from './runway_length';
 
-const OURAIRPORTS_URL = 'https://davidmegginson.github.io/ourairports-data/airports.csv';
-const RUNWAYS_URL = 'https://davidmegginson.github.io/ourairports-data/runways.csv';
+export const OURAIRPORTS_URL = 'https://davidmegginson.github.io/ourairports-data/airports.csv';
+export const RUNWAYS_URL = 'https://davidmegginson.github.io/ourairports-data/runways.csv';
 
 const ROOT = path.join(__dirname, '..');
 const AIRPORTS_JSON = path.join(ROOT, 'data/airports.json');

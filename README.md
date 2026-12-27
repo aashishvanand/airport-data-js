@@ -786,6 +786,7 @@ Scripts are plain TypeScript run directly via [`tsx`](https://github.com/private
 | `npm run build:dist` | Build only the browser bundles |
 | `npm run build:esm` | Build only the ESM bundles (`lib/*.mjs`) |
 | `npm run build:payload` | Write the shared dataset modules (`lib/payload.full.js`, `lib/payload.lite.js`) |
+| `npm run download:ourairports -- <dir>` | Download the OurAirports exports once, to pass to `refresh:data` (`--csv`, `--runways`) and `refresh:runways` |
 | `npm run refresh:data` | Diff against the latest OurAirports export (dry run; add `-- --write` to save, `-- --add FSH,BZJ` to force-add codes) |
 | `npm run refresh:local-names` | Update airport names in local scripts from the latest OurAirports export |
 | `npm run refresh:runways` | Rebuild the runway data from the latest OurAirports export (run it after `refresh:data` or adding airports) |
@@ -806,7 +807,7 @@ Scripts are plain TypeScript run directly via [`tsx`](https://github.com/private
 
 ### Updating Airport Data
 
-A [weekly workflow](.github/workflows/data-refresh.yml) compares the dataset with OurAirports every Monday without changing it, and opens an issue (label `data-refresh`) when there is something to review: new scheduled-service airports (with links to their OurAirports pages), newly assigned IATA codes on existing records, continent changes, city updates, and IATA codes that differ between the two. Airports are never added automatically. After checking them, run the workflow from the Actions tab with `mode: apply` and the checked IATA codes in `add` (e.g. `FSH,BZJ`); it opens a PR with those airports plus the routine updates. IATA mismatches are never changed automatically. Elevation and runway length changes are counted in the report and applied with the rest, but do not open an issue on their own.
+A [weekly workflow](.github/workflows/data-refresh.yml) compares the dataset with OurAirports every Monday without changing it, and opens an issue (label `data-refresh`) when there is something to review: new scheduled-service airports (with links to their OurAirports pages), newly assigned IATA codes on existing records, continent changes, city updates, and IATA codes that differ between the two. Airports are never added automatically. After checking them, run the workflow from the Actions tab with `mode: apply` and the checked IATA codes in `add` (e.g. `FSH,BZJ`); it opens a PR with those airports plus the routine updates. IATA mismatches are never changed automatically. Elevation and runway length changes are counted in the report and applied with the rest, but do not open an issue on their own. `apply` also updates the `getRunways()` data, and opens a PR when only that has changed.
 
 Locally, `npm run refresh:data -- --no-auto-add` lists new airports as candidates instead of adding them, and `--add FSH,BZJ --write` adds only the listed ones.
 

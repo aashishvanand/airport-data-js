@@ -9,13 +9,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { parse } from 'csv-parse/sync';
 import type { RunwaySurfaceType } from '../src/runways';
-import { loadText } from './refresh_ourairports';
+import { loadText, OURAIRPORTS_URL, RUNWAYS_URL } from './refresh_ourairports';
 import { createRunwayLookup, feet, type RunwayAirportRow } from './runway_length';
 
-const SOURCE = 'https://davidmegginson.github.io/ourairports-data';
 const ROOT = path.join(__dirname, '..');
 const OUTPUT = path.join(ROOT, 'src/runways.data.json');
 /** Fewer than this means the source is truncated or changed shape. */
@@ -62,10 +61,17 @@ export function surfaceType(surface: string): RunwaySurfaceType {
     return types[0] ?? 'unknown';
 }
 
+/** The JSON in the current payload, or null when there is none. */
+function currentJson(): string | null {
+    if (!fs.existsSync(OUTPUT)) return null;
+    const { gzip } = JSON.parse(fs.readFileSync(OUTPUT, 'utf8')) as { gzip: string };
+    return gunzipSync(Buffer.from(gzip, 'base64')).toString('utf8');
+}
+
 async function main(): Promise<void> {
     const [airportsCsv, runwaysCsv] = await Promise.all([
-        loadText(process.argv[2], `${SOURCE}/airports.csv`),
-        loadText(process.argv[3], `${SOURCE}/runways.csv`),
+        loadText(process.argv[2], OURAIRPORTS_URL),
+        loadText(process.argv[3], RUNWAYS_URL),
     ]);
     const runwaysOf = createRunwayLookup(
         parse(airportsCsv, { columns: true, bom: true }) as RunwayAirportRow[],
@@ -92,7 +98,13 @@ async function main(): Promise<void> {
         lighted: runways.map(r => Number(r.lighted === '1')),
         closed: runways.map(r => Number(r.closed === '1')),
     };
-    const gzip = gzipSync(JSON.stringify(columns), { level: 9 }).toString('base64');
+    const json = JSON.stringify(columns);
+    // The compressed bytes can differ between platforms and Node versions for the same data.
+    if (json === currentJson()) {
+        console.log('No runway changes.');
+        return;
+    }
+    const gzip = gzipSync(json, { level: 9 }).toString('base64');
     fs.writeFileSync(OUTPUT, JSON.stringify({ gzip }));
     console.log(`Wrote ${runways.length} runways of ${perAirport.filter(rows => rows.length > 0).length} airports to ${path.relative(ROOT, OUTPUT)} (${Math.round(gzip.length / 1024)} KB base64)`);
 }

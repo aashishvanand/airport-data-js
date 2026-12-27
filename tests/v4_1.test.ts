@@ -736,6 +736,11 @@ describe('Input validation and edge cases', () => {
         expect(withinRadius.every((a: { distance: number }) => a.distance <= 5)).toBe(true);
 
         // Input validation
+        // Opposite side of the globe, where rounding used to give a NaN distance.
+        expect(await lib.findNearestAirports(-5.5, 125.91666699999999, { iata: 'ABN', radiusKm: 100 })).toEqual([]);
+        const [antipode] = await lib.findNearestAirports(-5.5, 125.91666699999999, { iata: 'ABN' });
+        expect(antipode.distance).toBeCloseTo(20015, 0);
+
         await expect(lib.findNearestAirports(91, 0)).rejects.toThrow('Invalid latitude');
         await expect(lib.findNearestAirports(0, 181)).rejects.toThrow('Invalid longitude');
         await expect(lib.findNearestAirports(0, 0, null)).rejects.toThrow('Invalid options');

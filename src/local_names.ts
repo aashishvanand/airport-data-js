@@ -86,9 +86,12 @@ export function normalizeLocal(text: string): string {
         .trim();
 }
 
-/** Number of characters in normalized text, counting a letter with its accents as one. */
+/**
+ * Number of characters in normalized text, counting a letter with its accents and vowel marks
+ * as one. Tibetan subjoined consonants (U+0F8D to U+0FBC) are marks too, but count as letters.
+ */
 export function localLength(normalized: string): number {
-    return [...normalized.normalize('NFC')].length;
+    return [...normalized.normalize('NFC').replace(/[^\P{M}\u0f8d-\u0fbc]/gu, '')].length;
 }
 
 let cityCodes: Map<string, string[]> | null = null;

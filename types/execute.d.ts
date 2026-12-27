@@ -114,12 +114,20 @@ export interface ToolArgsMap {
         toCode: string;
         date?: string;
     };
+    /** `date` and `locale` are strings here, as in the tool's schema. */
     formatAirportTime: {
         code: string;
-    } & api.FormatAirportTimeOptions;
+        date?: string;
+        locale?: string;
+    } & Omit<api.FormatAirportTimeOptions, 'date' | 'locale'>;
 }
 /** Union of all known tool names. */
 export type ToolName = keyof ToolArgsMap;
+/**
+ * The arguments of a tool, with undeclared ones allowed as they are at runtime. The first
+ * member accepts values typed as an interface, which has no index signature.
+ */
+type ToolCallArgs<K extends ToolName> = ToolArgsMap[K] | (ToolArgsMap[K] & Args);
 /** Resolved return type for every tool in `airportTools`, derived from `core`. */
 export type ToolResultMap = {
     [K in ToolName]: Awaited<ReturnType<(typeof api)[K]>>;
@@ -130,7 +138,7 @@ export type ToolResultMap = {
  * function signatures from the single-source metadata in `tools.ts`.
  *
  * When `name` is a known {@link ToolName} literal, `args` are checked against
- * {@link ToolArgsMap} and the result is typed by {@link ToolResultMap}. Names only
+ * {@link ToolArgsMap} (undeclared arguments are allowed) and the result is typed by {@link ToolResultMap}. Names only
  * known at runtime (`string`) take any arguments and return `Promise<unknown>`.
  *
  * @param name - One of the names in `airportTools`.
@@ -147,6 +155,6 @@ export type ToolResultMap = {
  * const airport = await executeTool('getAirportByIata', { iataCode: 'LHR' });
  * ```
  */
-export declare function executeTool<K extends ToolName>(name: K, ...args: {} extends ToolArgsMap[K] ? [args?: ToolArgsMap[K]] : [args: ToolArgsMap[K]]): Promise<ToolResultMap[K]>;
+export declare function executeTool<K extends ToolName>(name: K, ...args: {} extends ToolArgsMap[K] ? [args?: ToolCallArgs<K>] : [args: ToolCallArgs<K>]): Promise<ToolResultMap[K]>;
 export declare function executeTool<N extends string>(name: N extends ToolName ? never : N, args?: Args): Promise<unknown>;
 export {};

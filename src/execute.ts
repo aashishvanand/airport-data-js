@@ -16,7 +16,7 @@ import {
     type ToolArgMapping,
     type ToolDefinition,
 } from './tools';
-import { canonicalToolArgs, validateToolArgs } from './validate-args';
+import { canonicalToolArgs, setOwn, validateToolArgs } from './validate-args';
 
 type Args = Record<string, unknown>;
 type CoreFn = (...params: unknown[]) => unknown;
@@ -48,7 +48,7 @@ function buildCallArgs(mapping: readonly ToolArgMapping[], args: Args): unknown[
                 const obj: Record<string, unknown> = {};
                 // for...in: inherited values count, as they do in validateToolArgs.
                 for (const key in args) {
-                    if (!excluded.has(key) && args[key] !== undefined) obj[key] = args[key];
+                    if (!excluded.has(key) && args[key] !== undefined) setOwn(obj, key, args[key]);
                 }
                 return obj;
             }
@@ -96,11 +96,18 @@ export interface ToolArgsMap {
     getUtcOffset: { code: string; date?: string };
     getLocalTime: { code: string; date?: string };
     convertAirportTime: { fromCode: string; toCode: string; date?: string };
-    formatAirportTime: { code: string } & api.FormatAirportTimeOptions;
+    /** `date` and `locale` are strings here, as in the tool's schema. */
+    formatAirportTime: { code: string; date?: string; locale?: string } & Omit<api.FormatAirportTimeOptions, 'date' | 'locale'>;
 }
 
 /** Union of all known tool names. */
 export type ToolName = keyof ToolArgsMap;
+
+/**
+ * The arguments of a tool, with undeclared ones allowed as they are at runtime. The first
+ * member accepts values typed as an interface, which has no index signature.
+ */
+type ToolCallArgs<K extends ToolName> = ToolArgsMap[K] | (ToolArgsMap[K] & Args);
 
 /** Resolved return type for every tool in `airportTools`, derived from `core`. */
 export type ToolResultMap = {
@@ -113,7 +120,7 @@ export type ToolResultMap = {
  * function signatures from the single-source metadata in `tools.ts`.
  *
  * When `name` is a known {@link ToolName} literal, `args` are checked against
- * {@link ToolArgsMap} and the result is typed by {@link ToolResultMap}. Names only
+ * {@link ToolArgsMap} (undeclared arguments are allowed) and the result is typed by {@link ToolResultMap}. Names only
  * known at runtime (`string`) take any arguments and return `Promise<unknown>`.
  *
  * @param name - One of the names in `airportTools`.
@@ -132,7 +139,7 @@ export type ToolResultMap = {
  */
 export async function executeTool<K extends ToolName>(
     name: K,
-    ...args: {} extends ToolArgsMap[K] ? [args?: ToolArgsMap[K]] : [args: ToolArgsMap[K]]
+    ...args: {} extends ToolArgsMap[K] ? [args?: ToolCallArgs<K>] : [args: ToolCallArgs<K>]
 ): Promise<ToolResultMap[K]>;
 // Known names are excluded here, or a call with wrong arguments would fall through to this overload.
 export async function executeTool<N extends string>(name: N extends ToolName ? never : N, args?: Args): Promise<unknown>;
